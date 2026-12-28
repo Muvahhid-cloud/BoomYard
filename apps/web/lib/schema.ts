@@ -45,4 +45,11 @@ export const STEPS = [
   );
   CREATE INDEX attempts_by_key ON attempts (key, at);
   `,
+  `
+  -- the private key of this website, made by itself
+  CREATE TABLE own_key (
+    only_one boolean PRIMARY KEY DEFAULT true CHECK (only_one),
+    secret   text NOT NULL
+  )
+  `,
 ];

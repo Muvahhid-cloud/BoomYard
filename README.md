@@ -57,4 +57,4 @@ npm run media       makes the pixel pictures and the trailer again
 1. **Game server on Render:** choose New, then Blueprint, and pick this repository. [render.yaml](render.yaml) has the settings.
 2. **Website on Vercel:** import this repository, choose `apps/web` as the root directory, and add `GAME_SERVER` with the server's address, like `wss://boomyard-server.onrender.com`.
 3. Put the website's address into `ORIGINS` and `WEBSITE` in [render.yaml](render.yaml).
-4. For accounts and the ranking, add two settings on Vercel: `DATABASE_URL` for a PostgreSQL database, and `GAME_SECRET`, copied from the server on Render. Every build updates the tables. Without them, everybody plays as a guest.
+4. For accounts and the ranking, connect a PostgreSQL database on Vercel, so that `DATABASE_URL` is set. Every build updates the tables. Without it, everybody plays as a guest.

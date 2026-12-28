@@ -105,6 +105,7 @@ Every message is checked before use. Impossible values, too many messages and to
 | `matches` | id, number of people, end time |
 | `match_players` | match, player, fighter, place, knockouts, falls, points change |
 | `attempts` | counts logins, against guessing passwords |
+| `own_key` | the private key of the website |
 
 **How points get into the database**
 
@@ -113,7 +114,7 @@ Every message is checked before use. Impossible values, too many messages and to
 3. After a quick match, the game server sends the places to the website, also signed.
 4. The website saves the match and all points in one transaction. The same result can arrive twice, but it counts only once.
 
-Only the website can reach the database. The two servers trust each other because both know `GAME_SECRET`.
+Only the website can reach the database. Each server signs with its own private key (Ed25519) and shows its public key at `/key` and `/api/key`. A public key can check signatures but not make them, so there is no shared secret to copy or to lose.
 
 **Points:** everybody starts with 1200. The places bring +16, +8, +2, -6 and -12, and every signed-in player behind you brings 4 more. Private rooms do not count, because friends could let each other win. You must play at least half of the match yourself.
 

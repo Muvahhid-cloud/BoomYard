@@ -3,13 +3,14 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, test } from 'node:test';
 import { PROTOCOL } from '@boomyard/core';
-import { readNote, signNote, type MatchResult } from '@boomyard/core/signed';
+import { newSecret, publicKey, readNote, Signer, signNote, type MatchResult } from '@boomyard/core/signed';
 import { sendResults } from '../src/results.ts';
 import { ROOM } from '../src/room.ts';
 import { startServer, type GameServer } from '../src/server.ts';
 import { FakePlayer, until, wait } from './fake-player.ts';
 
 const SECRET = 'a secret only for this test, 1234567890';
+const KEY = publicKey(SECRET);
 const ticket = (id: string, name: string, secret = SECRET, seconds = 60) =>
   signNote('ticket', { id, name }, secret, seconds);
 let server: GameServer;
@@ -19,7 +20,7 @@ before(async () => {
   Object.assign(ROOM, { countdown: 0.05, results: 1, keepPlace: 10 });
   server = await startServer({
     port: 0,
-    secret: SECRET,
+    readTicket: async (note) => readNote('ticket', note, KEY),
     mostFromOne: 50,
     report: async (result) => {
       results.push(result);
@@ -99,16 +100,11 @@ test('false, changed and old tickets only make a guest', async () => {
     result,
   ];
   for (const wrong of bad) {
-    assert.equal(readNote('ticket', wrong, SECRET), null);
+    assert.equal(readNote('ticket', wrong, KEY), null);
     const p = await FakePlayer.play(server.port, { mode: 'create', ticket: wrong });
     assert.match(nameOf(p), /^Test$/);
     await leave(p);
   }
-  assert.equal(
-    readNote('ticket', signNote('ticket', { id: 'x', name: 'x' }, '', 60), ''),
-    null,
-    'no secret, no tickets',
-  );
 });
 
 test('the same account in a second window moves there, and does not fight twice', async () => {
@@ -133,12 +129,12 @@ test('when the result cannot be saved, the player hears about it and the room go
 
 test('results are signed, and sent again when the website has a problem', async () => {
   const seen: (MatchResult | null)[] = [];
-  const answers = [503, 200, 401];
+  const answers = [503, 200, 400];
   const website = createServer((request, response) => {
     let text = '';
     request.on('data', (part) => (text += part));
     request.on('end', () => {
-      seen.push(readNote('result', text, SECRET));
+      seen.push(readNote('result', text, KEY));
       response.writeHead(answers[seen.length - 1]).end('{"id-a":{"change":16,"points":1216}}');
     });
   }).listen(0);
@@ -156,4 +152,37 @@ test('the version of old browsers without a ticket still works', async () => {
   const p = new FakePlayer(server.port, { ticket: undefined, v: PROTOCOL });
   await until('the welcome', () => p.match);
   await leave(p);
+});
+
+test('the game server shows its public key, and a new key after a restart is found', async () => {
+  let secret = newSecret();
+  let asked = 0;
+  const website = createServer((_, response) => {
+    asked++;
+    response.end(JSON.stringify({ key: publicKey(secret) }));
+  }).listen(0);
+  await until('the website', () => website.listening);
+  const signer = new Signer(new URL(`http://localhost:${(website.address() as AddressInfo).port}/api/key`));
+  const mine = () => signNote('ticket', { id: 'id-a', name: 'Aida' }, secret, 60);
+  assert.equal((await signer.read('ticket', mine()))?.name, 'Aida');
+  const stranger = signNote('ticket', { id: 'id-a', name: 'Aida' }, newSecret(), 60);
+  for (let i = 0; i < 20; i++) assert.equal(await signer.read('ticket', stranger), null);
+  assert.equal(asked, 1, 'false tickets do not make us ask all the time');
+  secret = newSecret();
+  await wait(2100);
+  assert.equal((await signer.read('ticket', mine()))?.name, 'Aida');
+  assert.equal(asked, 2);
+  website.close();
+  const { key } = await fetch(`http://localhost:${server.port}/key`).then((r) => r.json());
+  assert.match(key, /^[\w-]{43}$/);
+});
+
+test('leaving while the ticket is checked does not keep a place', async () => {
+  const slow = await startServer({ port: 0, readTicket: () => wait(200).then(() => null) });
+  const p = new FakePlayer(slow.port, { ticket: 'x' });
+  await wait(80);
+  p.leave();
+  await wait(300);
+  assert.equal(slow.rooms.size, 0);
+  await slow.close();
 });

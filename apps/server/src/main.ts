@@ -1,3 +1,4 @@
+import { newSecret, Signer } from '@boomyard/core/signed';
 import { sendResults } from './results.ts';
 import { startServer } from './server.ts';
 
@@ -5,9 +6,11 @@ import { startServer } from './server.ts';
 // HOST     0.0.0.0 lets other devices connect. Without it, only this computer can.
 // BEHIND_PROXY  1 when a hosting service passes the players on
 // ORIGINS  the websites that may connect, with commas between them
-// WEBSITE  where match results go, like https://boomyard.example
-// GAME_SECRET  the same long random text as on the website. Without both, everybody plays as a guest.
-const { WEBSITE: website, GAME_SECRET: secret } = process.env;
+// WEBSITE  knows the players and saves results, like https://boomyard.example. Without it, everybody is a guest.
+// GAME_SECRET  any long random text, only for this server. Without it, we make a new one at every start.
+const { WEBSITE: website, GAME_SECRET: secret = newSecret() } = process.env;
+const signer = website ? new Signer(new URL('/api/key', website)) : null;
+void signer?.ask(); // so the first player does not have to wait for it
 const port = Number(process.env.PORT ?? 3200);
 const origins = (process.env.ORIGINS ?? '').split(',').flatMap((site) => site.trim() || []);
 const server = await startServer({
@@ -16,7 +19,8 @@ const server = await startServer({
   origins,
   behindProxy: process.env.BEHIND_PROXY === '1',
   secret,
-  report: website && secret ? sendResults(website, secret) : undefined,
+  readTicket: signer ? (ticket) => signer.read('ticket', ticket) : undefined,
+  report: website ? sendResults(website, secret) : undefined,
 });
 console.log(`The Boomyard game server is ready on port ${server.port}`);
 

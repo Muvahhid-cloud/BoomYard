@@ -12,7 +12,7 @@ import {
   type Problem,
   type ServerMessage,
 } from '@boomyard/core';
-import { readNote } from '@boomyard/core/signed';
+import { newSecret, publicKey, type Ticket } from '@boomyard/core/signed';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { Room, type Client, type Report } from './room.ts';
 
@@ -23,7 +23,9 @@ export type ServerOptions = {
   mostRooms?: number;
   /** Connections from one address */ mostFromOne?: number;
   /** The host passes players on, and writes their real address into a header */ behindProxy?: boolean;
-  /** Shared with the website. Without it, everybody is a guest. */ secret?: string;
+  /** Our private key */ secret?: string;
+  /** Checks a ticket from the website. Without it, everybody is a guest. */
+  readTicket?: (ticket: string) => Promise<Ticket | null>;
   /** Where results of quick matches go */ report?: Report;
 };
 export type GameServer = { port: number; rooms: Map<string, Room>; close(): Promise<void> };
@@ -41,11 +43,16 @@ const LIMITS = {
 };
 
 export async function startServer(options: ServerOptions): Promise<GameServer> {
-  const { origins = [], mostRooms = 100, mostFromOne = 20, behindProxy = false, secret = '', report } = options;
+  const { origins = [], mostRooms = 100, mostFromOne = 20, behindProxy = false, report } = options;
+  const key = publicKey(options.secret ?? newSecret());
   const rooms = new Map<string, Room>();
   const fromAddress = new Map<string, number>();
 
   const http = createServer((request, response) => {
+    if (request.method === 'GET' && request.url === '/key') {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      return response.end(JSON.stringify({ key }));
+    }
     const found = request.method === 'GET' && request.url === '/health';
     const people = [...rooms.values()].reduce((sum, room) => sum + room.people, 0);
     response.writeHead(found ? 200 : 404, { 'content-type': 'application/json' });
@@ -92,6 +99,7 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
     fromAddress.set(address, count);
     let room: Room | null = null;
     let id: FighterId | null = null;
+    let joining = false;
     let tokens = LIMITS.burst;
     let last = Date.now();
 
@@ -121,6 +129,17 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
     });
     if (count > mostFromOne || sockets.clients.size > LIMITS.mostConnections) return refuse('busy');
 
+    const enter = async (message: Join) => {
+      const member = (await options.readTicket?.(message.ticket).catch(() => null)) ?? null;
+      // the check takes a moment, and the player can be gone by now
+      if (socket.readyState !== socket.OPEN) return;
+      const found = findRoom(message, member?.id ?? null);
+      if (typeof found === 'string') return refuse(found);
+      id = found.join(message, client, member);
+      if (!id) return refuse('full');
+      room = found;
+    };
+
     socket.on('message', (data, isBinary) => {
       if (socket.readyState !== socket.OPEN) return;
       const now = Date.now();
@@ -132,15 +151,11 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
         if (!room || !id) return refuse('bad-message');
         return room.controls(id, message);
       }
-      if (room) return refuse('bad-message');
+      if (joining) return refuse('bad-message');
       if (message.v !== PROTOCOL) return refuse('old-version');
-      const member = readNote('ticket', message.ticket, secret);
-      const found = findRoom(message, member?.id ?? null);
-      if (typeof found === 'string') return refuse(found);
+      joining = true;
       clearTimeout(lateToJoin);
-      id = found.join(message, client, member);
-      if (!id) return refuse('full');
-      room = found;
+      void enter(message);
     });
   });
 

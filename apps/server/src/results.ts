@@ -2,8 +2,8 @@
 import { signNote, type PointsChange } from '@boomyard/core/signed';
 import type { Report } from './room.ts';
 
-const WAITS = [0, 1000, 3000]; // a new match starts after 12 seconds, so there is time for a few tries
-const TIMEOUT = 5000;
+const WAITS = [0, 1000, 3000, 5000]; // a new match starts after 12 seconds, so there is time for a few tries
+const TIMEOUT = 8000;
 
 export function sendResults(website: string, secret: string, waits = WAITS): Report {
   return async (result) => {
@@ -18,7 +18,8 @@ export function sendResults(website: string, secret: string, waits = WAITS): Rep
         });
         if (response.ok) return (await response.json()) as Record<string, PointsChange>;
         console.error(`The website refused a result: ${response.status}`);
-        if (response.status < 500) return null;
+        // 401 can mean that the website still has an old key, and asks for the new one on the next try
+        if (response.status < 500 && response.status !== 401) return null;
       } catch (error) {
         console.error('The website did not answer', (error as Error).message);
       }
