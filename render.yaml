@@ -15,4 +15,5 @@ services:
       - { key: NODE_VERSION, value: '24' }
       - { key: HOST, value: 0.0.0.0 }
       - { key: BEHIND_PROXY, value: '1' }
-      # Add ORIGINS in the Render dashboard, with the address of the website. Then no other website can connect.
+      # only this website can connect
+      - { key: ORIGINS, value: https://boomyard-eta.vercel.app }

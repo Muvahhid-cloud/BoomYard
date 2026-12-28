@@ -2,6 +2,8 @@
 
 An online third-person rocket battle in the browser. Every wall you hit falls apart, new guns and power-ups fall from the sky, and bots fill the empty places.
 
+**[Play it here](https://boomyard-eta.vercel.app)**. The free game server sleeps when nobody plays, so the first online match can take a minute to start.
+
 ![A match in Boomyard](docs/new-labels-and-cubes.png)
 
 ## What is inside
@@ -50,4 +52,4 @@ npm run media       makes the pixel pictures and the trailer again
 
 1. **Game server on Render:** choose New, then Blueprint, and pick this repository. [render.yaml](render.yaml) has the settings.
 2. **Website on Vercel:** import this repository, choose `apps/web` as the root directory, and add `GAME_SERVER` with the server's address, like `wss://boomyard-server.onrender.com`.
-3. Add `ORIGINS` to the server on Render, with the website's address, like `https://boomyard.vercel.app`. Then only this website can connect.
+3. Put the website's address into `ORIGINS` in [render.yaml](render.yaml). Then only this website can connect.
