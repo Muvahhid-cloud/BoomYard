@@ -1,0 +1,146 @@
+# Boomyard: architecture plan
+
+Status: steps 1 and 2 are done. The preview in `prototype/` already runs on the new core. The online game has not been started.
+
+## 1. What we are building
+
+A pixel-style website with a third-person rocket shooter. Five players fight on a floating arena made of blocks. Rockets destroy the blocks, and new guns fall from the sky in random places.
+
+The first online version must let people on different computers:
+
+1. open the site and play as a guest,
+2. join a match by quick match or a four-letter room code,
+3. play a full match, with bots filling empty places,
+4. see the result and the ranking.
+
+Not in the first version: chat, friends list, payments, a phone app, more arenas.
+
+## 2. Rules
+
+- A match has 5 fighters and lasts 3 minutes. The first to 10 knockouts wins, or the best score when time ends. With the same score, fewer falls wins.
+- Everyone has 100 health and a Boomer launcher that never runs out.
+- A random gun drops every 4 to 7 seconds. A coloured light shows where it lands. At most 6 wait on the ground.
+- Special guns have limited shots. After that you are back to the Boomer.
+- Blocks that nothing holds up any more fall down.
+- Red barrels explode when hit, can set each other off, and come back after 25 seconds.
+- Hearts heal 50 health and come back after 15 seconds.
+- In the last 45 seconds, or when someone is 2 knockouts from winning, the arena falls away from the edge in five steps. Each step warns 3 seconds before.
+- Bots have three levels: easy, normal and hard. They press the same buttons as a person.
+- There are 5 fighters with 4 skins each. Skins only change the look, never the strength.
+- Your own rockets hurt you less, so rocket jumps are possible.
+- Falling off the arena costs a point, unless someone pushed you in the last 5 seconds. Then they get the knockout.
+
+## 3. The main parts
+
+```mermaid
+flowchart LR
+  A[Player browsers] <-- live connection --> G[Game server]
+  A -- pages --> W[Website]
+  W --> D[(Database)]
+  G --> D
+```
+
+| Part | Job | Technology |
+|---|---|---|
+| Website | Home, lobby, ranking, login | Next.js, React, TypeScript, CSS |
+| Game screen | Draws the 3D world, reads the controls | Three.js |
+| Game server | Runs every match, matchmaking, bots | Node.js, TypeScript, WebSockets |
+| Game core | Movement, rockets, damage, drops | One shared TypeScript package with no graphics |
+| Database | Players, matches, ranking | PostgreSQL |
+
+The game core runs in both places: on the server as the truth, and in the browser so your own movement feels instant.
+
+## 4. The most important rule: the server decides
+
+The browser only sends controls, such as "forward, looking this way, fire". It never sends "I hit Tank" or "I have 100 health". The server moves everyone, flies the rockets, breaks the blocks, chooses the drops and counts the score. This stops most cheating.
+
+## 5. How it stays smooth on slow internet
+
+This is the hardest part of the project, and the best part to talk about in an interview.
+
+| Problem | Solution |
+|---|---|
+| Waiting for the server makes your own movement feel late | The browser moves you at once, then corrects itself if the server disagrees (prediction) |
+| Other players would jump around | They are drawn a tiny moment in the past, moving smoothly between two known positions (interpolation) |
+| Sending the whole arena is too much data | Send only the blocks each explosion removed |
+| Someone joins late | Send the arena once in full, then only the changes |
+
+Starting targets, to be measured and changed if needed: the match moves 60 times a second and the server sends 20 updates a second.
+
+Rockets help us here. They fly slowly enough to see, so small delays are much less unfair than with instant bullets.
+
+## 6. Live messages
+
+| From browser to server | Meaning |
+|---|---|
+| `join` | Quick match, or a room code |
+| `input` | Numbered controls: move, look, jump, dash, fire |
+
+| From server to browser | Meaning |
+|---|---|
+| `welcome` | Your id, the full arena, everyone in the match |
+| `snapshot` | Positions, health, and the last control number it used |
+| `event` | Rocket fired, explosion with destroyed and fallen blocks, gun dropped or taken, knockout |
+| `match:over` | Final table and new points |
+
+Every message is checked before use. Impossible values and too many messages are rejected.
+
+## 7. Database
+
+| Table | Main columns |
+|---|---|
+| `players` | id, name, is_guest, points, fighter, skin, created_at |
+| `accounts` | player_id, login details |
+| `matches` | id, arena, started_at, ended_at |
+| `match_players` | match_id, player_id, place, knockouts, falls, points_change |
+
+- The match and all points are saved together in one transaction.
+- Guests and bots are not ranked.
+- We store as little personal data as possible.
+
+## 8. Folders
+
+```text
+prototype       the playable game, until it moves into apps/web in step 3
+apps/web        website and game screen
+apps/server     live game server
+packages/core   movement, rockets, damage, drops
+docs            this plan and later decisions
+```
+
+## 9. Steps
+
+Each step ends with something that works and is saved to GitHub.
+
+| # | Step | Done when |
+|---|---|---|
+| 1 | Game core, taken out of the preview (done) | Tests cover damage, drops, gun ammo and score, without any graphics |
+| 2 | Website (done) | Home, lobby and ranking work on phone and desktop |
+| 3 | Game in the website, against bots | It plays like the preview, inside the real website |
+| 4 | Live server and room codes | Two browsers move and fight in the same arena |
+| 5 | Smooth online play | It still feels good with 150 ms of added delay |
+| 6 | Quick match, bots in empty places, reconnecting | A page refresh does not end your match |
+| 7 | Login, saved matches, ranking | Points stay after a restart |
+| 8 | Put it online | A public link works from two different networks |
+
+## 10. Testing
+
+- **Core:** automatic tests, with fixed random numbers so every run is the same.
+- **Server:** fake players join, fight, cheat, disconnect and return.
+- **Website:** a real browser opens every page and plays, on phone and desktop sizes.
+- All tests run on GitHub after every change.
+
+## 11. Risks
+
+| Risk | What we do |
+|---|---|
+| Online movement is much harder than a turn-based game | Get two players walking first (step 4), then make it smooth (step 5) |
+| Weak laptops and phones | The preview already lowers its picture sharpness when it runs slowly. Test on real devices early. |
+| Nobody online | Bots fill the empty places |
+| Hosting cost | A live server must stay awake. Compare prices before step 8. |
+
+## 12. Decisions to approve
+
+1. The look and feel of the preview.
+2. Five players in each match, with bots filling empty places.
+3. The name Boomyard.

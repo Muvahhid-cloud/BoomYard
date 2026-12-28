@@ -1,0 +1,262 @@
+import { Arena, BARREL_SPOTS, HEART_SPOTS, MIDDLE, SIZE } from './arena.ts';
+import { thinkBot, type BotMind } from './bots.ts';
+import { moveFighter } from './movement.ts';
+import { Rng } from './rng.ts';
+import type { Barrel, Drop, Fighter, GameEvent, Heart, Input, Rocket, Skill, Vec3 } from './types.ts';
+import { DROP_GUNS, gunOf, type GunId } from './weapons.ts';
+
+/** Length of one tick in seconds. The match always moves in equal steps. */ export const TICK = 1 / 60;
+export const RULES = {
+  matchTime: 180, goal: 10, health: 100, respawnTime: 2.4, safeTime: 1.5,
+  /** A push counts for this many seconds if you then fall off */ creditTime: 5,
+  selfDamage: 0.3, fallHeight: -14, maxDrops: 6, dropWait: [4, 7] as const, dropLife: 40,
+  barrelRadius: 3.2, barrelDamage: 70, barrelFuse: 0.14, barrelWait: 25,
+  heal: 50, heartWait: 15,
+  /** The edge starts to fall with this much time left, or when somebody is this close to winning */ edgeTime: 45, edgeGoal: 2,
+  edgeSteps: [23, 19, 16, 13, 11] as const, edgeWarning: 3, edgeWait: 5,
+};
+export const NO_INPUT: Input = { forward: 0, right: 0, yaw: 0, pitch: 0, jump: false, dash: false, fire: false };
+
+const add = (a: Vec3, b: Vec3, k = 1): Vec3 => ({ x: a.x + b.x * k, y: a.y + b.y * k, z: a.z + b.z * k });
+const unit = (a: Vec3): Vec3 => { const l = Math.hypot(a.x, a.y, a.z) || 1; return { x: a.x / l, y: a.y / l, z: a.z / l }; };
+const dot = (a: Vec3, b: Vec3): number => a.x * b.x + a.y * b.y + a.z * b.z;
+export const distance = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+export const lookDirection = (yaw: number, pitch: number): Vec3 => ({ x: -Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(yaw) * Math.cos(pitch) });
+
+/** The point beside a player's head that the camera looks past. The camera and the aim both use it. */
+export function shoulder(f: Fighter, arena: Arena): Vec3 {
+  const head = { x: f.pos.x, y: f.pos.y + 1.75, z: f.pos.z }, side = { x: Math.cos(f.yaw), y: 0, z: -Math.sin(f.yaw) };
+  const room = Math.min(0.85, Math.max(0, arena.ray(head, side, 1.1, 0.1) - 0.25));
+  return { x: head.x + side.x * room, y: head.y + 0.2, z: head.z + side.z * room };
+}
+
+export type Player = { id: string; name: string; isBot: boolean; skill?: Skill };
+
+/** One whole match. It knows nothing about screens or networks. */
+export class Match {
+  arena = new Arena();
+  fighters: Fighter[];
+  rockets: Rocket[] = [];
+  drops: Drop[] = [];
+  barrels: Barrel[] = [];
+  hearts: Heart[] = [];
+  /** Ground outside this square is gone, or about to go */ safeRadius = SIZE;
+  private edge = { step: 0, warned: false, timer: -1 };
+  timeLeft = RULES.matchTime;
+  over = false;
+  rng: Rng;
+  private minds = new Map<string, BotMind>();
+  private events: GameEvent[] = [];
+  private nextDrop = 1;
+  private lastGun: GunId | null = null;
+  private ids = 1;
+
+  constructor(options: { seed: number; players: Player[] }) {
+    this.rng = new Rng(options.seed);
+    this.fighters = options.players.map((p) => ({ skill: 'normal' as const, ...p, pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, pitch: 0, hp: 0, score: 0, falls: 0, gun: 'boomer', ammo: Infinity, cool: 0, dashTime: 0, dashCool: 0, safe: 0, respawn: 1, grounded: false, blocked: false, lastHitBy: null, lastHitAge: 99 }));
+    for (const [x, z] of BARREL_SPOTS) for (const [X, Z] of [[x, z], [SIZE - x, SIZE - z]]) this.barrels.push({ id: this.ids++, pos: { x: X, y: this.arena.top(X, Z), z: Z }, fuse: -1, respawn: 0, litBy: null });
+    for (const [x, z] of HEART_SPOTS) for (const [X, Z] of [[x, z], [SIZE - x, SIZE - z]]) this.hearts.push({ id: this.ids++, pos: { x: X, y: this.arena.top(X, Z), z: Z }, respawn: 0 });
+    for (const f of this.fighters) this.spawn(f);
+  }
+
+  fighter(id: string | null): Fighter | undefined { return this.fighters.find((f) => f.id === id); }
+
+  /** Moves the whole match forward by one tick, and returns what happened. */
+  step(inputs: Record<string, Input> = {}): GameEvent[] {
+    this.events = [];
+    if (!this.over) { this.timeLeft = Math.max(0, this.timeLeft - TICK); if (this.timeLeft === 0) this.finish(); }
+    for (const f of this.fighters) this.stepFighter(f, inputs[f.id]);
+    for (const r of [...this.rockets]) this.stepRocket(r);
+    this.stepEdge(); this.stepBarrels(); this.stepHearts(); this.stepDrops();
+    return this.events;
+  }
+
+  /** Best first. With the same score, fewer falls is better. */
+  standings(): Fighter[] {
+    return [...this.fighters].sort((a, b) => b.score - a.score || a.falls - b.falls);
+  }
+
+  giveGun(f: Fighter, gun: GunId): void { f.gun = gun; f.ammo = gunOf(gun).ammo; }
+
+  dropGun(gun?: GunId, at?: { x: number; z: number }): Drop {
+    const id = gun ?? this.rng.pick(DROP_GUNS.filter((g) => g !== this.lastGun)); this.lastGun = id;
+    let x = at?.x ?? 0, z = at?.z ?? 0;
+    if (!at) for (let i = 0; i < 60; i++) { x = this.rng.range(5, SIZE - 5); z = this.rng.range(5, SIZE - 5); if (this.arena.top(x, z) > 0 && Arena.fromMiddle(x, z) < this.safeRadius - 1 && this.drops.every((d) => Math.hypot(d.pos.x - x, d.pos.z - z) > 8)) break; }
+    const drop: Drop = { id: this.ids++, gun: id, pos: { x, y: 30, z }, landed: false, life: RULES.dropLife };
+    this.drops.push(drop); this.events.push({ type: 'gunDropped', gun: id, pos: { ...drop.pos } });
+    return drop;
+  }
+
+  /** Blows something up: breaks blocks, pushes and hurts fighters, lights barrels. */
+  explode(pos: Vec3, radius: number, damage: number, by: string | null): void {
+    const blocks = this.arena.blast(pos, radius, this.rng);
+    this.events.push({ type: 'exploded', pos: { ...pos }, radius, by, blocks, fallen: blocks.length ? this.arena.dropLoose() : [] });
+    const reach = radius * 1.45;
+    for (const b of this.barrels) if (b.respawn === 0 && b.fuse < 0 && distance(pos, { ...b.pos, y: b.pos.y + 0.6 }) < reach) { b.fuse = RULES.barrelFuse; b.litBy = by; }
+    for (const f of this.fighters) {
+      if (f.respawn > 0) continue;
+      const away = { x: f.pos.x - pos.x, y: f.pos.y + 0.8 - pos.y, z: f.pos.z - pos.z }, far = Math.max(0, Math.hypot(away.x, away.y, away.z) - 0.5);
+      if (far > reach) continue;
+      const strength = 1 - (far / reach) * 0.75, push = unit(away), own = f.id === by, power = strength * (own ? 17 : 12) * (0.7 + radius * 0.13);
+      push.y = Math.max(push.y, 0.35);
+      f.vel = add(f.vel, push, power); f.grounded = false;
+      this.hurt(f, damage * strength * (own ? RULES.selfDamage : 1), by, pos);
+    }
+  }
+
+  private hurt(f: Fighter, damage: number, by: string | null, from: Vec3): void {
+    if (f.safe > 0 || f.respawn > 0) return;
+    f.hp -= damage;
+    if (by && by !== f.id) { f.lastHitBy = by; f.lastHitAge = 0; }
+    this.events.push({ type: 'hit', target: f.id, by, damage, from: { ...from } });
+    if (f.hp <= 0) this.knockOut(f, by, false);
+  }
+
+  private knockOut(f: Fighter, by: string | null, fell: boolean): void {
+    const credit = by && by !== f.id ? by : f.lastHitAge < RULES.creditTime ? f.lastHitBy : null;
+    f.respawn = RULES.respawnTime; f.hp = 0;
+    this.events.push({ type: 'knockout', target: f.id, by: credit, fell, pos: { ...f.pos } });
+    if (this.over) return;
+    f.falls++;
+    const winner = this.fighter(credit);
+    if (winner) { winner.score++; if (winner.score >= RULES.goal) this.finish(); } else f.score = Math.max(0, f.score - 1);
+  }
+
+  private finish(): void { this.over = true; this.events.push({ type: 'over', winner: this.standings()[0].id }); }
+
+  private spawn(f: Fighter): void {
+    f.pos = this.findSpawn(); f.vel = { x: 0, y: 0, z: 0 }; f.hp = RULES.health; f.respawn = 0; f.safe = RULES.safeTime; f.cool = 0; f.lastHitBy = null; f.lastHitAge = 99;
+    f.yaw = Math.atan2(f.pos.x - MIDDLE, f.pos.z - MIDDLE); f.pitch = 0; this.giveGun(f, 'boomer'); this.events.push({ type: 'spawned', id: f.id });
+  }
+
+  /** Tries some random places and takes the one farthest from everybody else. */
+  private findSpawn(): Vec3 {
+    let best = { x: MIDDLE, y: 9, z: MIDDLE }, bestRoom = -1;
+    for (let i = 0; i < 24; i++) {
+      const x = this.rng.range(4, SIZE - 4), z = this.rng.range(4, SIZE - 4), y = this.arena.top(x, z), p = { x, y: y + 0.05, z };
+      if (y < 1 || y > 7 || Arena.fromMiddle(x, z) > this.safeRadius - 1 || this.arena.touches(p, 0.5, 1.9)) continue;
+      const room = Math.min(60, ...this.fighters.filter((f) => f.respawn === 0).map((f) => distance(f.pos, p)), ...this.barrels.filter((b) => !b.respawn).map((b) => distance(b.pos, p) * 4));
+      if (room > bestRoom) { bestRoom = room; best = p; }
+    }
+    return best;
+  }
+
+  private stepFighter(f: Fighter, given: Input | undefined): void {
+    if (f.respawn > 0) { f.respawn = Math.max(0, f.respawn - TICK); if (f.respawn === 0) this.spawn(f); return; }
+    let input = given ?? { ...NO_INPUT, yaw: f.yaw, pitch: f.pitch };
+    if (f.isBot) { let mind = this.minds.get(f.id); if (!mind) this.minds.set(f.id, (mind = { retarget: 0, target: null, side: 1, sideTime: 0, hop: false, stuck: 0, wait: 1, miss: { x: 0, y: 0, z: 0 } })); input = thinkBot(this, f, mind, TICK); }
+    if (this.over) input = { ...NO_INPUT, yaw: input.yaw, pitch: input.pitch };
+    f.yaw = input.yaw; f.pitch = Math.max(-1.25, Math.min(1.1, input.pitch));
+    f.safe = Math.max(0, f.safe - TICK); f.cool = Math.max(0, f.cool - TICK); f.lastHitAge += TICK;
+    moveFighter(f, input, this.arena, TICK, this.events);
+    for (const b of this.barrels) { // barrels are solid
+      const dx = f.pos.x - b.pos.x, dz = f.pos.z - b.pos.z, d = Math.hypot(dx, dz);
+      if (b.respawn > 0 || d > 0.78 || d === 0 || f.pos.y > b.pos.y + 1.2 || f.pos.y + 1.7 < b.pos.y) continue;
+      const moved = { x: b.pos.x + (dx / d) * 0.78, y: f.pos.y, z: b.pos.z + (dz / d) * 0.78 }; if (!this.arena.touches(moved, 0.36, 1.72)) f.pos = moved;
+    }
+    if (f.pos.y < RULES.fallHeight) { this.knockOut(f, null, true); return; }
+    if (input.fire && f.cool === 0) this.fire(f);
+  }
+
+  /** Where rockets go. People aim through the camera beside the shoulder, so we find what is under their crosshair. */
+  private aim(f: Fighter, muzzle: Vec3): Vec3 {
+    const look = lookDirection(f.yaw, f.pitch); if (f.isBot) return look;
+    const start = add(shoulder(f, this.arena), look, 0.6); let far = this.arena.ray(start, look, 90, 0.1);
+    for (const o of this.fighters) {
+      if (o === f || o.respawn > 0) continue;
+      const to = { x: o.pos.x - start.x, y: o.pos.y + 0.9 - start.y, z: o.pos.z - start.z }, along = dot(to, look);
+      if (along > 0 && along < far && distance(to, add({ x: 0, y: 0, z: 0 }, look, along)) < 0.85) far = along;
+    }
+    const goal = add(start, look, far);
+    return unit({ x: goal.x - muzzle.x, y: goal.y - muzzle.y, z: goal.z - muzzle.z });
+  }
+
+  private fire(f: Fighter): void {
+    const id = f.gun, gun = gunOf(id); let muzzle: Vec3 = { x: f.pos.x + Math.cos(f.yaw) * 0.38, y: f.pos.y + 1.2, z: f.pos.z - Math.sin(f.yaw) * 0.38 };
+    const dir = this.aim(f, muzzle), tip = add(muzzle, dir, 1.05); if (!this.arena.solid(tip.x, tip.y, tip.z)) muzzle = tip;
+    const count = gun.count ?? 1, spread = gun.spread ?? 0;
+    for (let i = 0; i < count; i++) {
+      let d = dir;
+      if (count > 1) { const a = (i - (count - 1) / 2) * spread, c = Math.cos(a), s = Math.sin(a); d = { x: dir.x * c + dir.z * s, y: dir.y, z: dir.z * c - dir.x * s }; }
+      else if (spread) d = unit({ x: dir.x + this.rng.range(-spread, spread), y: dir.y + this.rng.range(-spread, spread), z: dir.z + this.rng.range(-spread, spread) });
+      this.rockets.push({ id: this.ids++, gun: id, owner: f.id, pos: { ...muzzle }, vel: { x: d.x * gun.speed, y: d.y * gun.speed + (gun.gravity ? 4 : 0), z: d.z * gun.speed }, age: 0, bounces: gun.bounces ?? 0 });
+    }
+    this.events.push({ type: 'fired', by: f.id, gun: id, pos: muzzle, dir });
+    f.cool = gun.rate; f.safe = 0; f.ammo--; if (f.ammo <= 0) this.giveGun(f, 'boomer');
+  }
+
+  private stepRocket(r: Rocket): void {
+    const gun = gunOf(r.gun); r.age += TICK; let boom = r.age > (gun.bounces ? 3.2 : 4);
+    if (gun.homing && r.age > 0.12) this.steer(r, gun.homing, gun.speed);
+    if (gun.gravity) r.vel.y -= gun.gravity * TICK;
+    const pieces = Math.max(1, Math.ceil((Math.hypot(r.vel.x, r.vel.y, r.vel.z) * TICK) / 0.25)), part = TICK / pieces;
+    for (let i = 0; i < pieces && !boom; i++) {
+      for (const axis of ['x', 'y', 'z'] as const) {
+        r.pos[axis] += r.vel[axis] * part; if (!this.arena.solid(r.pos.x, r.pos.y, r.pos.z)) continue;
+        if (r.bounces === 0) { boom = true; break; }
+        r.pos[axis] -= r.vel[axis] * part; r.vel[axis] *= -0.78;
+        if (Math.abs(r.vel[axis]) > 2) { r.bounces--; this.events.push({ type: 'bounced', pos: { ...r.pos } }); }
+      }
+      for (const f of this.fighters) if (f.respawn === 0 && (f.id !== r.owner || r.age > 0.5) && this.near(r.pos, f.pos, 0.62, 1.95)) boom = true;
+      for (const b of this.barrels) if (b.respawn === 0 && this.near(r.pos, b.pos, 0.6, 1.3)) boom = true;
+    }
+    if (!boom && r.pos.y > -16) return;
+    this.rockets.splice(this.rockets.indexOf(r), 1); if (boom) this.explode(r.pos, gun.radius, gun.damage, r.owner);
+  }
+
+  private near(p: Vec3, feet: Vec3, width: number, height: number): boolean { return Math.hypot(p.x - feet.x, p.z - feet.z) < width && p.y > feet.y - 0.1 && p.y < feet.y + height; }
+
+  private steer(r: Rocket, turn: number, speed: number): void {
+    const now = unit(r.vel); let best = 0.35, goal: Vec3 | null = null;
+    for (const f of this.fighters) {
+      if (f.id === r.owner || f.respawn > 0) continue;
+      const to = { x: f.pos.x - r.pos.x, y: f.pos.y + 0.9 - r.pos.y, z: f.pos.z - r.pos.z }, far = Math.hypot(to.x, to.y, to.z), way = unit(to), fit = dot(way, now) - far * 0.012;
+      if (far < 36 && fit > best) { best = fit; goal = way; }
+    }
+    if (!goal) return; const k = Math.min(1, turn * TICK), next = unit({ x: now.x + (goal.x - now.x) * k, y: now.y + (goal.y - now.y) * k, z: now.z + (goal.z - now.z) * k });
+    r.vel = { x: next.x * speed, y: next.y * speed, z: next.z * speed };
+  }
+
+  /** Near the end, the arena falls away from the outside in. */
+  private stepEdge(): void {
+    const e = this.edge; if (this.over || e.step >= RULES.edgeSteps.length) return;
+    if (e.timer < 0) { if (this.timeLeft > RULES.edgeTime && this.fighters.every((f) => f.score < RULES.goal - RULES.edgeGoal)) return; e.timer = 0; }
+    e.timer = Math.max(0, e.timer - TICK); if (e.timer > 0) return;
+    const radius = RULES.edgeSteps[e.step];
+    if (!e.warned) { e.warned = true; e.timer = RULES.edgeWarning; this.safeRadius = radius; this.events.push({ type: 'edgeWarning', radius }); return; }
+    e.warned = false; e.step++; e.timer = RULES.edgeWait; this.events.push({ type: 'edgeFell', radius, fallen: this.arena.cutEdge(radius) });
+  }
+
+  private stepHearts(): void {
+    for (const h of this.hearts) {
+      const top = this.arena.top(h.pos.x, h.pos.z); if (top < 0) { h.respawn = Infinity; continue; }
+      if (h.respawn > 0) { h.respawn = Math.max(0, h.respawn - TICK); if (h.respawn === 0) h.pos.y = top; continue; }
+      h.pos.y = Math.max(top, h.pos.y - 14 * TICK);
+      const f = this.fighters.find((o) => o.respawn === 0 && o.hp < RULES.health && Math.hypot(o.pos.x - h.pos.x, o.pos.z - h.pos.z) < 1.1 && Math.abs(o.pos.y - h.pos.y) < 1.6);
+      if (f) { f.hp = Math.min(RULES.health, f.hp + RULES.heal); h.respawn = RULES.heartWait; this.events.push({ type: 'healed', id: f.id, pos: { ...h.pos } }); }
+    }
+  }
+
+  private stepBarrels(): void {
+    for (const b of this.barrels) {
+      if (this.arena.top(b.pos.x, b.pos.z) < 0) { b.respawn = Infinity; continue; }
+      if (b.respawn > 0) { b.respawn = Math.max(0, b.respawn - TICK); if (b.respawn === 0) b.pos.y = this.arena.top(b.pos.x, b.pos.z); continue; }
+      b.pos.y = Math.max(this.arena.top(b.pos.x, b.pos.z), b.pos.y - 14 * TICK);
+      if (b.fuse < 0) continue;
+      b.fuse = Math.max(0, b.fuse - TICK); if (b.fuse > 0) continue;
+      const by = b.litBy; b.fuse = -1; b.litBy = null; b.respawn = RULES.barrelWait; this.explode({ x: b.pos.x, y: b.pos.y + 0.6, z: b.pos.z }, RULES.barrelRadius, RULES.barrelDamage, by);
+    }
+  }
+
+  private stepDrops(): void {
+    this.nextDrop -= TICK;
+    if (this.nextDrop <= 0 && !this.over && this.drops.length < RULES.maxDrops) { this.nextDrop = this.rng.range(RULES.dropWait[0], RULES.dropWait[1]); this.dropGun(); }
+    for (const d of [...this.drops]) {
+      const rest = this.arena.top(d.pos.x, d.pos.z) + 0.95; if (rest < 0) d.life = 0;
+      if (d.pos.y > rest + 0.01) d.pos.y = Math.max(rest, d.pos.y - TICK * (d.landed ? 12 : 7.5)); else { d.landed = true; d.life -= TICK; }
+      const f = this.fighters.find((o) => o.respawn === 0 && Math.hypot(o.pos.x - d.pos.x, o.pos.z - d.pos.z) < 1.25 && Math.abs(o.pos.y + 0.8 - d.pos.y) < 1.7);
+      if (f) { this.giveGun(f, d.gun); f.cool = Math.max(f.cool, 0.2); this.events.push({ type: 'gunTaken', gun: d.gun, by: f.id, pos: { ...d.pos } }); }
+      if (f || d.life <= 0) this.drops.splice(this.drops.indexOf(d), 1);
+    }
+  }
+}
