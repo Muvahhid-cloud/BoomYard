@@ -1,6 +1,7 @@
 import { Arena, MIDDLE } from './arena.ts';
 import { distance, lookDirection, type Match } from './match.ts';
-import type { Fighter, Input, Skill, Vec3 } from './types.ts';
+import { isPower, POWERS } from './powers.ts';
+import type { Drop, Fighter, Input, Skill, Vec3 } from './types.ts';
 import { gunOf } from './weapons.ts';
 
 export type BotMind = { retarget: number; target: string | null; side: number; sideTime: number; hop: boolean; stuck: number; wait: number; miss: Vec3 };
@@ -25,12 +26,13 @@ export function thinkBot(match: Match, f: Fighter, mind: BotMind, dt: number): I
   if (!target) return input;
   if (mind.sideTime <= 0) { mind.side = rng.next() < 0.5 ? -1 : 1; mind.sideTime = rng.range(0.5, 1.6); mind.hop = rng.next() < 0.3; input.dash = rng.next() < 0.25; }
 
-  // Where to walk: to a good gun, or around the target.
+  // Where to walk: to a good gun or power-up, or around the target.
   const far = distance(target.pos, p), tx = target.pos.x - p.x, tz = target.pos.z - p.z, flat = Math.hypot(tx, tz) || 1; let wx: number, wz: number;
-  const gunNear = f.gun === 'boomer' ? match.drops.filter((d) => d.landed && distance(d.pos, p) < 20).sort((a, b) => distance(a.pos, p) - distance(b.pos, p))[0] : undefined;
+  const wanted = (d: Drop) => (isPower(d.item) ? f.powers[d.item] < POWERS[d.item].full / 2 : f.gun === 'boomer');
+  const thing = match.drops.filter((d) => d.landed && wanted(d) && distance(d.pos, p) < 20).sort((a, b) => distance(a.pos, p) - distance(b.pos, p))[0];
   const heart = f.hp < 45 ? match.hearts.filter((h) => h.respawn === 0 && distance(h.pos, p) < 24).sort((a, b) => distance(a.pos, p) - distance(b.pos, p))[0] : undefined;
   if (heart) { wx = heart.pos.x - p.x; wz = heart.pos.z - p.z; }
-  else if (gunNear) { wx = gunNear.pos.x - p.x; wz = gunNear.pos.z - p.z; }
+  else if (thing) { wx = thing.pos.x - p.x; wz = thing.pos.z - p.z; }
   else { const push = far > 15 ? 1 : far < 8 ? -0.8 : 0.1; wx = (tx / flat) * push - (tz / flat) * mind.side * 0.9; wz = (tz / flat) * push + (tx / flat) * mind.side * 0.9; }
   let l = Math.hypot(wx, wz) || 1; wx /= l; wz /= l;
   // Step out of the way of a rocket that is coming closer.
@@ -42,6 +44,8 @@ export function thinkBot(match: Match, f: Fighter, mind: BotMind, dt: number): I
   const nx = p.x + wx * 1.8, nz = p.z + wz * 1.8;
   if (arena.top(nx, nz) < 0 || Arena.fromMiddle(nx, nz) > match.safeRadius - 0.6) { wx = MIDDLE - p.x; wz = MIDDLE - p.z; l = Math.hypot(wx, wz) || 1; wx /= l; wz /= l; mind.side *= -1; input.dash = false; }
   input.jump = f.blocked || mind.hop; mind.hop = false;
+  // With a jetpack: save yourself when falling, or shoot from above.
+  if (f.powers.jetpack > 0) { const ground = arena.top(p.x, p.z); if (ground < 0 || (far > 6 && mind.side > 0 && p.y - ground < 4)) input.jump = true; }
   mind.stuck = f.blocked ? mind.stuck + dt : 0; if (mind.stuck > 0.9) { mind.stuck = 0; mind.side *= -1; }
 
   // Aim ahead of the target, and miss a little like a person would.

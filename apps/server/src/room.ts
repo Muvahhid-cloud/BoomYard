@@ -1,0 +1,283 @@
+// One arena with five places. People take a place, and bots fight in the empty ones.
+import { randomBytes, randomInt } from 'node:crypto';
+import {
+  FIGHTERS,
+  Match,
+  ownState,
+  packBlocks,
+  packDrop,
+  packEvent,
+  packFighter,
+  packRocket,
+  SNAPSHOT_EVERY,
+  TICK,
+  type Controls,
+  type FighterId,
+  type Input,
+  type Join,
+  type ServerMessage,
+  type WireEvent,
+  type World,
+} from '@boomyard/core';
+
+/** Someone who can receive messages */
+export type Client = { send(text: string): void; drop(problem: 'elsewhere'): void };
+type Queued = { number: number; input: Input };
+type Place = {
+  id: FighterId;
+  token: string;
+  name: string;
+  skin: number;
+  client: Client | null;
+  queue: Queued[];
+  /** The last controls we used */ ack: number;
+  /** How many controls may still be used. It fills up by one each tick, so nobody can run faster than time. */ credit: number;
+  /** Ticks without any controls */ silent: number;
+  /** Ticks without a connection */ gone: number;
+};
+
+const seconds = (n: number) => Math.round(n / TICK);
+export const ROOM = {
+  countdown: 3.2,
+  /** Between the end of a match and the next one */ results: 12,
+  /** A lost player keeps the place for this long */ keepPlace: seconds(60),
+  /** A bot takes over when a player sends nothing for this long */ botAfter: seconds(8),
+  /** Late controls up to this many ticks are used at once */ mostCredit: 15,
+  longestQueue: 90,
+};
+const CREDIT = 1.03; // a little more than one each tick, so a queue always gets shorter
+
+export class Room {
+  readonly code: string;
+  /** Open rooms are filled by quick match */ readonly open: boolean;
+  match!: Match;
+  private places = new Map<FighterId, Place>();
+  private botSkins = new Map<string, number>();
+  private wait = 0;
+  private nextMatch = 0;
+  private tick = 0;
+  private events: [number, WireEvent][] = [];
+
+  constructor(code: string, open: boolean) {
+    this.code = code;
+    this.open = open;
+    this.newMatch();
+  }
+
+  get people(): number {
+    return [...this.places.values()].filter((p) => p.client).length;
+  }
+  get full(): boolean {
+    return this.places.size === FIGHTERS.length;
+  }
+  /** Nobody is here, and nobody can come back */
+  get empty(): boolean {
+    return this.places.size === 0;
+  }
+
+  /** Gives a new player a place, or an old one the same place again. Null when the room is full. */
+  join(join: Join, client: Client): FighterId | null {
+    const old = this.placeOf(join.token);
+    if (old) {
+      old.client?.drop('elsewhere');
+      Object.assign(old, { client, queue: [], ack: 0, silent: 0, gone: 0, credit: ROOM.mostCredit });
+      this.welcome(old);
+      return old.id;
+    }
+    const free = FIGHTERS.filter((f) => !this.places.has(f.id));
+    if (free.length === 0) return null;
+    const { id } = free.find((f) => f.id === join.fighter) ?? free[randomInt(free.length)];
+    const skin = id === join.fighter ? join.skin : (this.botSkins.get(id) ?? 0);
+    const token = randomBytes(18).toString('base64url');
+    const name = join.name || `Guest ${randomInt(100, 1000)}`;
+    const place: Place = {
+      id,
+      token,
+      name,
+      skin,
+      client,
+      queue: [],
+      ack: 0,
+      credit: ROOM.mostCredit,
+      silent: 0,
+      gone: 0,
+    };
+    this.places.set(id, place);
+    // the bot leaves, and the new player starts fresh
+    const fighter = this.match.fighter(id)!;
+    Object.assign(fighter, { name, isBot: false, score: 0, falls: 0 });
+    if (!this.match.over) this.match.comeBack(fighter);
+    this.tellRoster();
+    this.welcome(place);
+    return id;
+  }
+
+  has(token: string): boolean {
+    return this.placeOf(token) !== undefined;
+  }
+
+  /** The connection is gone, but the place waits for a while */
+  lost(id: FighterId, client: Client): void {
+    const place = this.places.get(id);
+    if (place?.client === client) Object.assign(place, { client: null, queue: [], silent: ROOM.botAfter });
+  }
+
+  /** This player does not come back, so the place is free at once */
+  left(id: FighterId, client: Client): void {
+    this.lost(id, client);
+    const place = this.places.get(id);
+    if (place && !place.client) place.gone = ROOM.keepPlace;
+  }
+
+  controls(id: FighterId, message: Controls): void {
+    const place = this.places.get(id);
+    if (!place) return;
+    message.list.forEach((input, i) => {
+      const number = message.first + i;
+      const newest = place.queue.at(-1)?.number ?? place.ack;
+      if (number > newest) place.queue.push({ number, input });
+    });
+    if (place.queue.length > ROOM.longestQueue) place.queue.splice(0, place.queue.length - ROOM.longestQueue);
+  }
+
+  /** Runs 60 times each second */
+  update(): void {
+    this.cleanUp();
+    if (this.wait > 0) {
+      this.wait = Math.max(0, this.wait - TICK);
+      return;
+    }
+    if (this.match.over && (this.nextMatch -= TICK) <= 0) return this.newMatch();
+
+    const inputs: Record<string, Input[]> = {};
+    for (const place of this.places.values()) {
+      const list = this.takeControls(place);
+      if (list) inputs[place.id] = list;
+    }
+    this.tick++;
+    for (const event of this.match.step(inputs)) {
+      if (event.type === 'over') this.nextMatch = ROOM.results;
+      this.events.push([this.tick, packEvent(event)]);
+    }
+    if (this.tick % SNAPSHOT_EVERY === 0) this.sendSnapshot();
+  }
+
+  private placeOf(token: string): Place | undefined {
+    return token ? [...this.places.values()].find((p) => p.token === token) : undefined;
+  }
+
+  private newMatch(): void {
+    this.match = new Match({
+      seed: randomInt(2 ** 32),
+      players: FIGHTERS.map(({ id, name }) => {
+        const place = this.places.get(id);
+        return place ? { id, name: place.name, isBot: false } : { id, name, isBot: true, skill: 'normal' };
+      }),
+    });
+    for (const { id, skins } of FIGHTERS) this.botSkins.set(id, randomInt(skins.length));
+    this.wait = ROOM.countdown;
+    this.tick = 0;
+    this.events = [];
+    for (const place of this.places.values()) {
+      // a browser can start a moment before us, and those controls must not wait in the queue
+      Object.assign(place, { queue: [], credit: ROOM.mostCredit });
+      this.welcome(place);
+    }
+  }
+
+  private cleanUp(): void {
+    for (const place of this.places.values()) {
+      if (place.client || ++place.gone < ROOM.keepPlace) continue;
+      this.places.delete(place.id);
+      const { name } = FIGHTERS.find((f) => f.id === place.id)!;
+      Object.assign(this.match.fighter(place.id)!, { name, isBot: true });
+      this.tellRoster();
+    }
+  }
+
+  /** The controls to use in this tick: none, one, or a few that came late. Undefined lets the fighter stand still. */
+  private takeControls(place: Place): Input[] | undefined {
+    const fighter = this.match.fighter(place.id)!;
+    if (place.queue.length > 0) place.silent = 0;
+    else place.silent++;
+    fighter.isBot = place.silent >= ROOM.botAfter;
+    if (fighter.isBot) return undefined;
+
+    place.credit = Math.min(ROOM.mostCredit, place.credit + CREDIT);
+    if (fighter.respawn > 0) {
+      place.ack = place.queue.at(-1)?.number ?? place.ack;
+      place.queue = [];
+      return undefined;
+    }
+    const used = place.queue.splice(0, Math.floor(place.credit));
+    if (used.length > 0) {
+      place.credit -= used.length;
+      place.ack = used.at(-1)!.number;
+    } else if (place.silent > ROOM.mostCredit) {
+      // waiting longer would let a player hang in the air
+      place.credit = 0;
+      return undefined;
+    }
+    return used.map((q) => q.input);
+  }
+
+  private world(): World {
+    const { fighters, rockets, drops, hearts, barrels, timeLeft, safeRadius } = this.match;
+    const height = (y: number) => Math.round(y * 100) / 100;
+    return {
+      tick: this.tick,
+      time: Math.round(timeLeft * 100) / 100,
+      radius: safeRadius,
+      fighters: fighters.map(packFighter),
+      rockets: rockets.map((r) => packRocket(r, fighters)),
+      drops: drops.map(packDrop),
+      hearts: hearts.map((h) => [h.respawn > 0 ? 1 : 0, height(h.pos.y)]),
+      barrels: barrels.map((b) => [b.respawn > 0 ? 1 : 0, height(b.pos.y), b.fuse > 0 ? 1 : 0]),
+    };
+  }
+
+  private sendSnapshot(): void {
+    // everybody gets the same world, so it is written only once
+    const shared = JSON.stringify({ ...this.world(), events: this.events }).slice(1);
+    this.events = [];
+    for (const { id, client, ack } of this.places.values()) {
+      if (!client) continue;
+      const me = JSON.stringify(ownState(this.match.fighter(id)!));
+      client.send(`{"t":"snap","ack":${ack},"me":${me},${shared}`);
+    }
+  }
+
+  private roster() {
+    return FIGHTERS.map(({ id, name }) => {
+      const place = this.places.get(id);
+      if (place) return { id, name: place.name, skin: place.skin, bot: false };
+      return { id, name, skin: this.botSkins.get(id) ?? 0, bot: true };
+    });
+  }
+
+  private tellRoster(): void {
+    this.tellAll({ t: 'roster', roster: this.roster() });
+  }
+
+  private tellAll(message: ServerMessage): void {
+    const text = JSON.stringify(message);
+    for (const { client } of this.places.values()) client?.send(text);
+  }
+
+  private welcome(place: Place): void {
+    const message: ServerMessage = {
+      t: 'welcome',
+      you: place.id,
+      token: place.token,
+      code: this.code,
+      open: this.open,
+      wait: this.wait,
+      over: this.match.over,
+      blocks: packBlocks(this.match.arena.blocks),
+      roster: this.roster(),
+      world: this.world(),
+      me: ownState(this.match.fighter(place.id)!),
+    };
+    place.client?.send(JSON.stringify(message));
+  }
+}

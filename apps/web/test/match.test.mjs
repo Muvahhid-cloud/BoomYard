@@ -1,13 +1,17 @@
 // Plays real matches in the built website, on a computer and on a phone. Run "npm run build" first.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { open, wait } from './browser.mjs';
+import { open, openGameServer, wait } from './browser.mjs';
 
-let visit, shot, close;
+let visit, shot, close, gameServer;
 before(async () => {
-  ({ visit, shot, close } = await open(3198));
+  gameServer = openGameServer(3298); // the lobby wakes it up
+  ({ visit, shot, close } = await open(3198, undefined, 3298));
 });
-after(() => close?.());
+after(async () => {
+  gameServer.kill();
+  await close?.();
+});
 
 const LINK = '/match?fighter=tank&skin=1&bots=easy';
 const begun = (page) => page.waitForFunction(() => window.boomyard?.match.timeLeft < 179.8, { timeout: 15000 });
@@ -187,6 +191,35 @@ test('a knockout message plays its scene and then leaves', async () => {
     document.querySelector('.feed .plate').id = 'watched';
   });
   await page.waitForFunction(() => !document.querySelector('#watched'), { timeout: 8000 });
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('power-ups show a bar while they last, and nothing after that', async () => {
+  const { page, errors, close } = await visit('/match?fighter=moss');
+  await page.waitForFunction(() => window.boomyard?.match.timeLeft < 179.8);
+  await page.evaluate(() => {
+    const { match, me } = window.boomyard;
+    match.fighters.forEach((f) => (f.isBot = false));
+    match.nextDrop = match.nextPower = 1e9;
+    for (const power of ['shield', 'jetpack', 'double', 'magnet']) match.givePower(me, power);
+  });
+  await page.waitForFunction(() => document.querySelectorAll('.powers .plate').length === 4);
+  const broken = await page.$$eval('.powers img', (all) => all.filter((i) => i.complete && !i.naturalWidth).length);
+  assert.equal(broken, 0);
+  await page.keyboard.down('Space');
+  await page.waitForFunction(() => window.boomyard.me.flying && window.boomyard.me.powers.jetpack < 2.5);
+  await page.keyboard.up('Space');
+  await page.evaluate(() => {
+    const { match, me } = window.boomyard;
+    me.powers.double = me.powers.magnet = me.powers.jetpack = 0.05;
+    me.safe = 0;
+    me.hp = 100;
+    match.explode({ x: me.pos.x, y: me.pos.y + 0.8, z: me.pos.z }, 2, 70, 'tank');
+  });
+  await page.keyboard.down('Space');
+  await page.waitForFunction(() => document.querySelectorAll('.powers .plate').length === 0);
+  assert.equal(await page.evaluate(() => window.boomyard.me.hp), 90);
   assert.deepEqual(errors, []);
   await close();
 });

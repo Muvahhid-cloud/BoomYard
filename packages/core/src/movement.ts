@@ -2,7 +2,7 @@ import type { Arena } from './arena.ts';
 import type { Fighter, GameEvent, Input } from './types.ts';
 
 export const BODY = { halfWidth: 0.36, height: 1.72 };
-export const MOVE = { run: 8.6, dash: 20, dashTime: 0.17, dashWait: 1.4, dashKick: 11, jump: 11, gravity: 27, maxFall: 40, groundPull: 70, airPull: 24 };
+export const MOVE = { run: 8.6, dash: 20, dashTime: 0.17, dashWait: 1.4, dashKick: 11, jump: 11, gravity: 27, maxFall: 40, groundPull: 70, airPull: 24, jetPush: 50, jetSpeed: 7, jetTop: 19 };
 
 /** Moves one fighter for one tick: running, dashing, jumping, falling and bumping into blocks. */
 export function moveFighter(f: Fighter, input: Input, arena: Arena, dt: number, events: GameEvent[]): void {
@@ -19,6 +19,13 @@ export function moveFighter(f: Fighter, input: Input, arena: Arena, dt: number, 
     v.x += dx * share; v.z += dz * share;
   }
   if (input.jump && f.grounded) { v.y = MOVE.jump; f.grounded = false; events.push({ type: 'jumped', id: f.id }); }
+  // holding jump in the air burns the jetpack, but it cannot leave the arena behind
+  const jump = input.jump && !f.grounded && f.powers.jetpack > 0 && v.y < MOVE.jetSpeed;
+  f.flying = jump && p.y < MOVE.jetTop;
+  if (f.flying) {
+    f.powers.jetpack = Math.max(0, f.powers.jetpack - dt); v.y = Math.min(MOVE.jetSpeed + MOVE.gravity * dt, v.y + MOVE.jetPush * dt);
+    if (f.powers.jetpack === 0) events.push({ type: 'powerEnded', power: 'jetpack', id: f.id });
+  }
   v.y = Math.max(-MOVE.maxFall, v.y - MOVE.gravity * dt);
 
   // Fast bodies move in small pieces, so they can never skip through a wall.

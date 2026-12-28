@@ -10,14 +10,30 @@ const CHROME = process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application
 const SHOTS = process.env.SHOTS; // a folder for screenshots
 export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function open(port, chromeArgs = ['--use-angle=d3d11', '--ignore-gpu-blocklist']) {
+/** Starts the game server for online tests */
+export function openGameServer(port) {
+  const main = path.join(web, '../server/src/main.ts');
+  return spawn(process.execPath, [main], { env: { ...process.env, PORT: String(port) }, stdio: 'ignore' });
+}
+
+export async function open(port, chromeArgs = ['--use-angle=d3d11', '--ignore-gpu-blocklist'], gamePort = 3999) {
   const site = `http://localhost:${port}`;
   const next = path.join(web, '../../node_modules/next/dist/bin/next');
-  const server = spawn(process.execPath, [next, 'start', '-p', String(port)], { cwd: web, stdio: 'ignore' });
+  const server = spawn(process.execPath, [next, 'start', '-p', String(port)], {
+    cwd: web,
+    env: { ...process.env, GAME_SERVER: `ws://localhost:${gamePort}` },
+    stdio: 'ignore',
+  });
   const browser = await puppeteer.launch({
     executablePath: CHROME,
     headless: true,
-    args: [...chromeArgs, '--mute-audio'],
+    args: [
+      ...chromeArgs,
+      '--mute-audio',
+      '--disable-background-timer-throttling',
+      '--disable-backgrounding-occluded-windows',
+      '--disable-renderer-backgrounding',
+    ],
   });
   const close = async () => {
     await browser.close();
@@ -41,6 +57,8 @@ export async function open(port, chromeArgs = ['--use-angle=d3d11', '--ignore-gp
     const phone = Math.min(width, height) < 600;
     const context = await browser.createBrowserContext();
     const page = await context.newPage();
+    // every page stays awake, also when another one is in front of it
+    await page.emulateFocusedPage(true);
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));

@@ -94,6 +94,7 @@ export class Showcase {
       pitch: 0,
       grounded: true,
       dashTime: 0,
+      flying: false,
       hp: 100,
       vel: { x: -Math.sin(yaw) * speed, y: 0, z: -Math.cos(yaw) * speed },
     };

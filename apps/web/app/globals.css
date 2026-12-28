@@ -5,7 +5,8 @@
   --cream: #fff4d8;
   --teal: #0d5257;
   --night: #2a2036;
-  --title: var(--font-title), monospace;
+  --title: var(--font-title-ru), var(--font-title-kz), var(--font-title), monospace;
+  --text: var(--font-text-ru), var(--font-text-kz), var(--font-text);
   --side: clamp(18px, 4vw, 56px);
 }
 * {
@@ -19,7 +20,7 @@ body {
   background: var(--ink);
   color: var(--cream);
   font:
-    28px/1.2 var(--font-text),
+    28px/1.2 var(--text),
     monospace;
   -webkit-font-smoothing: none;
 }
@@ -210,7 +211,7 @@ section {
   right: 16px;
   bottom: 16px;
   font:
-    22px/1 var(--font-text),
+    22px/1 var(--text),
     monospace;
   color: var(--cream);
   background: var(--ink);
@@ -269,6 +270,13 @@ section {
 .guns h3 {
   font-size: 23px;
   margin-bottom: 6px;
+}
+
+.extras {
+  background: #ff9ac6;
+}
+.extras ul {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
 }
 
 .how {
@@ -430,8 +438,55 @@ label:has(:focus-visible) {
 .lobby .online {
   background: var(--ink);
 }
+.match .button.light {
+  background: var(--cream);
+}
+.field:has(:focus-visible) {
+  outline: none;
+}
 .online p {
   max-width: 30em;
+}
+.online .button {
+  border: 0;
+  cursor: pointer;
+}
+.online .row {
+  gap: 24px 30px;
+  padding: 6px 6px 18px;
+}
+.field {
+  display: grid;
+  gap: 8px;
+}
+.field input {
+  font: inherit;
+  font-size: 30px;
+  line-height: 1;
+  width: 9em;
+  max-width: 100%;
+  padding: 12px 14px;
+  color: var(--ink);
+  background: var(--cream);
+  border: 0;
+  box-shadow: inset 5px 5px 0 #cbb68c;
+}
+.field input::placeholder {
+  color: #8d7c5c;
+  opacity: 1;
+}
+.field input[aria-invalid='true'] {
+  box-shadow: inset 0 0 0 5px var(--hot);
+}
+.code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 24px;
+}
+.code input {
+  width: 5em;
+  text-transform: uppercase;
 }
 
 .ranking {

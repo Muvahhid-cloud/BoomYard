@@ -1,4 +1,4 @@
-import { safeChoice } from '@boomyard/core';
+import { cleanCode, safeChoice } from '@boomyard/core';
 import type { Metadata } from 'next';
 import { Lobby } from './lobby';
 
@@ -9,6 +9,12 @@ export default async function PlayPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const { fighter, skin } = await searchParams;
-  return <Lobby asked={fighter === undefined ? null : safeChoice(fighter, skin)} />;
+  const { fighter, skin, room } = await searchParams;
+  return (
+    <Lobby
+      asked={fighter === undefined ? null : safeChoice(fighter, skin)}
+      invited={cleanCode(room)}
+      server={process.env.GAME_SERVER ?? null}
+    />
+  );
 }

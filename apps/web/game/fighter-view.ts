@@ -6,7 +6,7 @@ import { joinBoxes, paintMaterial, SURFACE } from './merge';
 import type { Look } from './skins';
 
 /** What the view needs to know about a fighter */
-export type Pose = Pick<Fighter, 'gun' | 'vel' | 'yaw' | 'pitch' | 'grounded' | 'dashTime' | 'hp'>;
+export type Pose = Pick<Fighter, 'gun' | 'vel' | 'yaw' | 'pitch' | 'grounded' | 'dashTime' | 'hp' | 'flying'>;
 /** Small effects a moving fighter makes */
 export type StepFx = {
   dust(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number): void;
@@ -809,11 +809,13 @@ export class FighterView {
       w = 1 / Math.sqrt(s);
     this.root.scale.set(w, s, w);
     this.crouch *= Math.exp(-(this.crouch > 0.7 ? 4 : 8) * dt);
-    const jet = dash || (air && v.y > 5);
+    const jet = dash || f.flying || (air && v.y > 5);
     this.jets.forEach((j) => {
-      j.scale.set(1, jet ? 2.5 + Math.random() * 3 : 1, 1);
+      j.scale.set(f.flying ? 1.5 : 1, jet ? 2.5 + Math.random() * (f.flying ? 5 : 3) : 1, f.flying ? 1.5 : 1);
     });
     if (jet && Math.random() < dt * 90) fx.jet(this.pos.x + sin * 0.5, this.pos.y + 0.8, this.pos.z + cos * 0.5, v);
+    if (f.flying && Math.random() < dt * 40)
+      fx.dust(this.pos.x + sin * 0.5, this.pos.y + 0.3, this.pos.z + cos * 0.5, 0, -3, 0, 0.16);
     this.flash = Math.max(0, this.flash - dt * 6);
     for (const q of this.mats) {
       if (this.flash > 0) {

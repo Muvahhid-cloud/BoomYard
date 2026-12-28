@@ -2,8 +2,11 @@
 import {
   FIGHTERS,
   GUNS,
+  NO_INPUT,
+  itemOf,
   MIDDLE,
   Match,
+  OnlineMatch,
   RULES,
   TICK,
   type Fighter,
@@ -11,17 +14,20 @@ import {
   type GameEvent,
   type GunId,
   type Input,
+  type ItemId,
   type Skill,
 } from '@boomyard/core';
 import * as THREE from 'three';
 import { ArenaView } from './arena-view';
 import { CameraRig } from './camera-rig';
+import type { Connection } from './connection';
 import { Controls } from './controls';
 import { FighterView } from './fighter-view';
 import { Fx } from './fx';
 import { Hud } from './hud';
 import { Picture } from './picture';
 import { Podium } from './podium';
+import { PowerView } from './power-view';
 import { colorOf, lookOf } from './skins';
 import { sound } from './sound';
 import { Things } from './things';
@@ -31,6 +37,7 @@ import { buildWorld } from './world';
 export type GameState = 'playing' | 'paused' | 'over';
 export type Result = { id: string; name: string; color: string; score: number; falls: number; isMe: boolean };
 export type GameOptions = { fighter: FighterId; skin: number; bots: Skill };
+type FighterLook = { name: string; skin: number };
 export type GameCallbacks = {
   state(state: GameState, results: Result[]): void;
   sound(on: boolean): void;
@@ -44,14 +51,17 @@ const STREAK_TIME = 4;
 
 const random = (min: number, max: number) => min + Math.random() * (max - min);
 const clamp = (x: number, min: number, max: number) => Math.max(min, Math.min(max, x));
-/** A gun's colour, bright enough to glow */
-const glowOf = (gun: GunId) => new THREE.Color(GUNS[gun].color).multiplyScalar(2.4);
+const JET_SOUND = 0.09; // seconds between two puffs
+/** The colour of a gun or power-up, bright enough to glow */
+const glowOf = (item: ItemId) => new THREE.Color(itemOf(item).color).multiplyScalar(2.4);
 
 export class Game {
   match!: Match;
   me!: Fighter;
   state: GameState = 'playing';
   readonly views = new Map<string, FighterView>();
+  private powers = new Map<string, PowerView>();
+  private worn = new Map<string, FighterLook>();
   readonly controls: Controls;
   readonly picture: Picture;
 
@@ -79,6 +89,7 @@ export class Game {
   private edgeWarning = false;
   private mySteps = 0;
   private lastBeep = 0;
+  private jetSound = 0;
   private lastFrame = 0;
   private request = 0;
 
@@ -86,6 +97,7 @@ export class Game {
     root: HTMLElement,
     private options: GameOptions,
     private tell: GameCallbacks,
+    /** Given when the match runs on the server */ private online?: Connection,
   ) {
     const canvas = root.querySelector('canvas')!;
     const touch = matchMedia('(pointer: coarse)').matches;
@@ -104,6 +116,7 @@ export class Game {
     addEventListener('resize', this.picture.resize);
     this.warm.position.set(MIDDLE, -45, MIDDLE);
     this.scene.add(this.warm);
+    this.warm.add(new PowerView(this.scene).group);
     this.restart();
     this.fx.warmUp();
     this.prepare();
@@ -139,27 +152,26 @@ export class Game {
     this.arenaView.blink.value = 0;
     this.edgeWarning = false;
 
-    this.match = new Match({
-      seed: Math.floor(Math.random() * 2 ** 32),
-      players: FIGHTERS.map(({ id, name }) =>
-        id === myId ? { id, name: 'YOU', isBot: false } : { id, name, isBot: true, skill: bots },
-      ),
-    });
-    this.me = this.match.fighter(myId)!;
-    for (const { id, name, color, skins } of FIGHTERS) {
-      this.views.get(id)?.dispose();
-      const wears = id === myId ? skin : Math.floor(Math.random() * skins.length);
-      this.hud.skins.set(id, wears);
-      const look = lookOf(id, wears);
-      const view = new FighterView(this.scene, name, color, look);
-      view.tag.visible = id !== myId;
-      view.snap(this.match.fighter(id)!.pos);
-      view.spawned();
-      this.views.set(id, view);
+    const online = this.online?.match;
+    this.match =
+      online ??
+      new Match({
+        seed: Math.floor(Math.random() * 2 ** 32),
+        players: FIGHTERS.map(({ id, name }) =>
+          id === myId ? { id, name: 'YOU', isBot: false } : { id, name, isBot: true, skill: bots },
+        ),
+      });
+    this.me = online?.me ?? this.match.fighter(myId)!;
+    this.hud.myId = this.me.id;
+    this.worn.clear();
+    for (const { id, name, skins } of FIGHTERS) {
+      const random = Math.floor(Math.random() * skins.length);
+      if (!online) this.dress(id, { name, skin: id === myId ? skin : random });
     }
+    this.dressOnline();
     this.arenaView.rebuild(this.match.arena);
 
-    this.countdown = COUNTDOWN;
+    this.countdown = this.online ? this.untilStart() : COUNTDOWN;
     this.lastCount = 4;
     this.leftover = this.slow.left = this.untilResults = this.lastBeep = 0;
     this.streak = { count: 0, age: STREAK_TIME };
@@ -170,6 +182,40 @@ export class Game {
     sound.start();
     this.setState('playing');
     this.controls.holdMouse();
+    if (this.match.over) this.untilResults = 0.1;
+  }
+
+  /** Puts on new clothes when somebody joins or leaves */
+  dressOnline() {
+    const { match } = this;
+    if (!(match instanceof OnlineMatch)) return;
+    for (const { id, name } of match.fighters) this.dress(id, { name, skin: match.skins.get(id) ?? 0 });
+    this.hud.scores(match.standings());
+  }
+
+  /** The fighter you wanted was already taken */
+  greet(id: string) {
+    this.hud.say(`You are ${id.toUpperCase()}`, colorOf(id), 3, 'Your fighter was taken');
+  }
+
+  private dress(id: string, look: FighterLook) {
+    const old = this.worn.get(id);
+    if (old?.name === look.name && old.skin === look.skin) return;
+    this.worn.set(id, look);
+    this.views.get(id)?.dispose();
+    if (!this.powers.has(id)) this.powers.set(id, new PowerView(this.scene));
+    this.hud.skins.set(id, look.skin);
+    const fighter = this.match.fighter(id)!;
+    const view = new FighterView(this.scene, look.name, colorOf(id), lookOf(id as FighterId, look.skin));
+    view.tag.visible = id !== this.me.id;
+    view.snap(fighter.pos);
+    view.spawned();
+    view.root.visible = fighter.respawn === 0;
+    this.views.set(id, view);
+  }
+
+  private untilStart() {
+    return Math.max(0, (this.online!.startsAt - performance.now()) / 1000);
   }
 
   pause() {
@@ -197,7 +243,7 @@ export class Game {
     removeEventListener('resize', this.picture.resize);
     this.controls.dispose();
     sound.music(false, false);
-    for (const view of this.views.values()) view.dispose();
+    for (const view of [...this.views.values(), ...this.powers.values()]) view.dispose();
     this.picture.dispose();
   }
 
@@ -221,9 +267,10 @@ export class Game {
     this.request = requestAnimationFrame(this.frame);
     const frameTime = Math.min(100, time - this.lastFrame);
     this.lastFrame = time;
-    const waiting = document.hidden || this.upright.matches;
+    const waiting = document.hidden || (this.upright.matches && !this.online);
     sound.music(this.state === 'playing' && !waiting, this.match.timeLeft < 30);
-    if (this.state === 'paused' || waiting) return;
+    // an online match goes on behind the menu
+    if ((this.state === 'paused' && !this.online) || waiting) return;
 
     const now = time / 1000;
     const real = frameTime / 1000;
@@ -238,19 +285,20 @@ export class Game {
       else this.runTicks(dt);
       this.drawFighters(dt);
     }
+    this.drawPowers(dt, now);
     if (this.edgeWarning) this.arenaView.blink.value = 0.35 + 0.35 * Math.sin(now * 10.5);
     this.things.update(this.match, this.leftover / TICK, dt, now);
     this.fx.update(dt, this.rig.camera.position, this.match.arena);
     this.world.update(now, dt);
     this.arenaView.update(dt);
     this.moveCamera(real, now);
-    if (this.state === 'playing') this.updateHud(real, now);
+    if (this.state !== 'over') this.updateHud(real, now);
     if (this.untilResults > 0 && (this.untilResults -= real) <= 0) this.showResults();
     this.picture.render(frameTime);
   };
 
   private count(real: number) {
-    this.countdown = Math.max(0, this.countdown - real);
+    this.countdown = this.online ? this.untilStart() : Math.max(0, this.countdown - real);
     const number = Math.ceil(this.countdown - 0.2);
     if (number === this.lastCount) return;
     this.lastCount = number;
@@ -281,7 +329,9 @@ export class Game {
   private tick() {
     for (const f of this.match.fighters) this.views.get(f.id)!.before(f);
     this.things.before(this.match);
-    const inputs: Record<string, Input> = { [this.me.id]: this.controls.read() };
+    const pressed = this.controls.read();
+    const input: Input = this.state === 'playing' ? pressed : { ...NO_INPUT, yaw: pressed.yaw, pitch: pressed.pitch };
+    const inputs = { [this.me.id]: input };
     const events = this.match.step(inputs);
     for (const f of this.match.fighters) this.views.get(f.id)!.after(f);
 
@@ -374,6 +424,35 @@ export class Game {
         sound.pick();
         break;
 
+      case 'powerDropped':
+        hud.say(`${itemOf(e.power).name} incoming`, itemOf(e.power).color, 1.5);
+        break;
+
+      case 'powerTaken':
+        this.sparkle(e.pos, glowOf(e.power), 16);
+        if (!isMe(e.by)) break;
+        hud.say(itemOf(e.power).name, itemOf(e.power).color, 1.8, itemOf(e.power).text);
+        sound.power();
+        break;
+
+      case 'powerEnded':
+        if (e.power === 'shield') this.breakShield(placeOf(e.id));
+        if (!isMe(e.id)) break;
+        if (e.power === 'shield') sound.shieldBreak();
+        else sound.powerEnd();
+        break;
+
+      case 'blocked':
+        this.powers.get(e.target)!.flash();
+        if (isMe(e.target)) {
+          sound.block();
+          hud.showAttacker(isMe(e.by) ? null : e.from);
+        } else if (isMe(e.by)) {
+          sound.block();
+          hud.hitSomeone(placeOf(e.target), e.damage, rig.camera, true);
+        }
+        break;
+
       case 'healed':
         this.sparkle(e.pos, new THREE.Color(4, 0.5, 1.2), 18);
         if (!isMe(e.id)) break;
@@ -395,7 +474,7 @@ export class Game {
         break;
 
       case 'over':
-        this.slow = { left: 1.5, speed: 0.2 };
+        if (!this.online) this.slow = { left: 1.5, speed: 0.2 };
         this.untilResults = 1.6;
         hud.say(isMe(e.winner) ? 'You did it' : 'Match over', colorOf(e.winner), 3);
         break;
@@ -435,7 +514,7 @@ export class Game {
       sound.kill();
       this.streak = { count: this.streak.age < STREAK_TIME ? this.streak.count + 1 : 1, age: 0 };
       if (this.match.over) return;
-      this.slow = { left: 0.11, speed: 0.25 };
+      if (!this.online) this.slow = { left: 0.11, speed: 0.25 };
       const words = STREAKS[Math.min(this.streak.count, STREAKS.length - 1)];
       this.hud.say(words, colorOf(e.target), 1.3, `${nameOf(e.target)} is in pieces`);
     }
@@ -451,7 +530,20 @@ export class Game {
       this.fx.add(1, at.x, at.y, at.z, random(-4, 4), random(2, 8), random(-4, 4), 0.17, color, 0.6, { grav: 12 });
   }
 
+  private breakShield(at: { x: number; y: number; z: number }) {
+    const color = glowOf('shield').multiplyScalar(0.6);
+    for (let i = 0; i < 18; i++) {
+      const [x, y, z] = [random(-1, 1), random(-1, 1), random(-1, 1)];
+      this.fx.add(1, at.x + x, at.y + 1 + y, at.z + z, x * 5, y * 5 + 2, z * 5, 0.13, color, 0.45, { grav: 16 });
+    }
+  }
+
   private drawFighters(dt: number) {
+    this.jetSound -= dt;
+    if (this.me.flying && this.jetSound <= 0) {
+      this.jetSound = JET_SOUND;
+      sound.jet();
+    }
     for (const f of this.match.fighters) {
       const view = this.views.get(f.id)!;
       view.pos.copy(f.pos);
@@ -478,6 +570,14 @@ export class Game {
       if (this.countdown > 0) rig.flyIn(1 - this.countdown / 3);
     }
     rig.finish(this.fx.shake, now);
+  }
+
+  private drawPowers(dt: number, now: number) {
+    for (const f of this.match.fighters) {
+      const { root } = this.views.get(f.id)!;
+      const visible = this.state !== 'over' && (f !== this.me || this.rig.distance > 1.3);
+      this.powers.get(f.id)!.update(f, root.position, visible, dt, now);
+    }
   }
 
   private updateHud(real: number, now: number) {

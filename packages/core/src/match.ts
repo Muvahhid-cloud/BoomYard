@@ -1,6 +1,7 @@
 import { Arena, BARREL_SPOTS, HEART_SPOTS, MIDDLE, SIZE } from './arena.ts';
 import { thinkBot, type BotMind } from './bots.ts';
 import { moveFighter } from './movement.ts';
+import { isPower, noPowers, POWER_IDS, POWERS, type ItemId, type PowerId } from './powers.ts';
 import { Rng } from './rng.ts';
 import type { Barrel, Drop, Fighter, GameEvent, Heart, Input, Rocket, Skill, Vec3 } from './types.ts';
 import { DROP_GUNS, gunOf, type GunId } from './weapons.ts';
@@ -10,6 +11,7 @@ export const RULES = {
   matchTime: 180, goal: 10, health: 100, respawnTime: 2.4, safeTime: 1.5,
   /** A push counts for this many seconds if you then fall off */ creditTime: 5,
   selfDamage: 0.3, fallHeight: -14, maxDrops: 6, dropWait: [4, 7] as const, dropLife: 40,
+  maxPowers: 2, powerWait: [9, 14] as const, doubleDamage: 2, magnetReach: 14, magnetSpeed: 13,
   barrelRadius: 3.2, barrelDamage: 70, barrelFuse: 0.14, barrelWait: 25,
   heal: 50, heartWait: 15,
   /** The edge starts to fall with this much time left, or when somebody is this close to winning */ edgeTime: 45, edgeGoal: 2,
@@ -41,19 +43,21 @@ export class Match {
   barrels: Barrel[] = [];
   hearts: Heart[] = [];
   /** Ground outside this square is gone, or about to go */ safeRadius = SIZE;
-  private edge = { step: 0, warned: false, timer: -1 };
+  protected edge = { step: 0, warned: false, timer: -1 };
   timeLeft = RULES.matchTime;
   over = false;
   rng: Rng;
   private minds = new Map<string, BotMind>();
-  private events: GameEvent[] = [];
+  protected events: GameEvent[] = [];
   private nextDrop = 1;
   private lastGun: GunId | null = null;
-  private ids = 1;
+  private nextPower = 7;
+  private lastPower: PowerId | null = null;
+  protected ids = 1;
 
   constructor(options: { seed: number; players: Player[] }) {
     this.rng = new Rng(options.seed);
-    this.fighters = options.players.map((p) => ({ skill: 'normal' as const, ...p, pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, pitch: 0, hp: 0, score: 0, falls: 0, gun: 'boomer', ammo: Infinity, cool: 0, dashTime: 0, dashCool: 0, safe: 0, respawn: 1, grounded: false, blocked: false, lastHitBy: null, lastHitAge: 99 }));
+    this.fighters = options.players.map((p) => ({ skill: 'normal' as const, ...p, pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, pitch: 0, hp: 0, score: 0, falls: 0, gun: 'boomer', ammo: Infinity, powers: noPowers(), flying: false, shots: 0, cool: 0, dashTime: 0, dashCool: 0, safe: 0, respawn: 1, grounded: false, blocked: false, lastHitBy: null, lastHitAge: 99 }));
     for (const [x, z] of BARREL_SPOTS) for (const [X, Z] of [[x, z], [SIZE - x, SIZE - z]]) this.barrels.push({ id: this.ids++, pos: { x: X, y: this.arena.top(X, Z), z: Z }, fuse: -1, respawn: 0, litBy: null });
     for (const [x, z] of HEART_SPOTS) for (const [X, Z] of [[x, z], [SIZE - x, SIZE - z]]) this.hearts.push({ id: this.ids++, pos: { x: X, y: this.arena.top(X, Z), z: Z }, respawn: 0 });
     for (const f of this.fighters) this.spawn(f);
@@ -61,11 +65,18 @@ export class Match {
 
   fighter(id: string | null): Fighter | undefined { return this.fighters.find((f) => f.id === id); }
 
-  /** Moves the whole match forward by one tick, and returns what happened. */
-  step(inputs: Record<string, Input> = {}): GameEvent[] {
+  /**
+   * Moves the whole match forward by one tick, and returns what happened.
+   * The server can give a list for people: their controls arrive unevenly, so one tick can use none or several.
+   */
+  step(inputs: Record<string, Input | Input[]> = {}): GameEvent[] {
     this.events = [];
     if (!this.over) { this.timeLeft = Math.max(0, this.timeLeft - TICK); if (this.timeLeft === 0) this.finish(); }
-    for (const f of this.fighters) this.stepFighter(f, inputs[f.id]);
+    for (const f of this.fighters) {
+      const given = inputs[f.id];
+      if (Array.isArray(given) && !f.isBot && f.respawn === 0) for (const input of given) { if (f.respawn === 0) this.stepFighter(f, input); }
+      else this.stepFighter(f, Array.isArray(given) ? given.at(-1) : given);
+    }
     for (const r of [...this.rockets]) this.stepRocket(r);
     this.stepEdge(); this.stepBarrels(); this.stepHearts(); this.stepDrops();
     return this.events;
@@ -76,21 +87,38 @@ export class Match {
     return [...this.fighters].sort((a, b) => b.score - a.score || a.falls - b.falls);
   }
 
+  /** A new player takes over this fighter and starts at a new place */
+  comeBack(f: Fighter): void { this.spawn(f); }
+
   giveGun(f: Fighter, gun: GunId): void { f.gun = gun; f.ammo = gunOf(gun).ammo; }
+
+  givePower(f: Fighter, power: PowerId): void { f.powers[power] = POWERS[power].full; }
 
   dropGun(gun?: GunId, at?: { x: number; z: number }): Drop {
     const id = gun ?? this.rng.pick(DROP_GUNS.filter((g) => g !== this.lastGun)); this.lastGun = id;
+    const drop = this.drop(id, at); this.events.push({ type: 'gunDropped', gun: id, pos: { ...drop.pos } });
+    return drop;
+  }
+
+  dropPower(power?: PowerId, at?: { x: number; z: number }): Drop {
+    const id = power ?? this.rng.pick(POWER_IDS.filter((p) => p !== this.lastPower)); this.lastPower = id;
+    const drop = this.drop(id, at); this.events.push({ type: 'powerDropped', power: id, pos: { ...drop.pos } });
+    return drop;
+  }
+
+  /** Lets something fall, at a free place if none is given */
+  private drop(item: ItemId, at?: { x: number; z: number }): Drop {
     let x = at?.x ?? 0, z = at?.z ?? 0;
     if (!at) for (let i = 0; i < 60; i++) { x = this.rng.range(5, SIZE - 5); z = this.rng.range(5, SIZE - 5); if (this.arena.top(x, z) > 0 && Arena.fromMiddle(x, z) < this.safeRadius - 1 && this.drops.every((d) => Math.hypot(d.pos.x - x, d.pos.z - z) > 8)) break; }
-    const drop: Drop = { id: this.ids++, gun: id, pos: { x, y: 30, z }, landed: false, life: RULES.dropLife };
-    this.drops.push(drop); this.events.push({ type: 'gunDropped', gun: id, pos: { ...drop.pos } });
+    const drop: Drop = { id: this.ids++, item, pos: { x, y: 30, z }, landed: false, life: RULES.dropLife, pulled: false };
+    this.drops.push(drop);
     return drop;
   }
 
   /** Blows something up: breaks blocks, pushes and hurts fighters, lights barrels. */
-  explode(pos: Vec3, radius: number, damage: number, by: string | null): void {
+  explode(pos: Vec3, radius: number, damage: number, by: string | null, rocket?: { id: number; shot: number }): void {
     const blocks = this.arena.blast(pos, radius, this.rng);
-    this.events.push({ type: 'exploded', pos: { ...pos }, radius, by, blocks, fallen: blocks.length ? this.arena.dropLoose() : [] });
+    this.events.push({ type: 'exploded', pos: { ...pos }, radius, by, rocket, blocks, fallen: blocks.length ? this.arena.dropLoose() : [] });
     const reach = radius * 1.45;
     for (const b of this.barrels) if (b.respawn === 0 && b.fuse < 0 && distance(pos, { ...b.pos, y: b.pos.y + 0.6 }) < reach) { b.fuse = RULES.barrelFuse; b.litBy = by; }
     for (const f of this.fighters) {
@@ -106,15 +134,21 @@ export class Match {
 
   private hurt(f: Fighter, damage: number, by: string | null, from: Vec3): void {
     if (f.safe > 0 || f.respawn > 0) return;
-    f.hp -= damage;
     if (by && by !== f.id) { f.lastHitBy = by; f.lastHitAge = 0; }
+    const blocked = Math.min(f.powers.shield, damage);
+    if (blocked > 0) {
+      f.powers.shield -= blocked; damage -= blocked; this.events.push({ type: 'blocked', target: f.id, by, damage: blocked, from: { ...from } });
+      if (f.powers.shield === 0) this.events.push({ type: 'powerEnded', power: 'shield', id: f.id });
+      if (damage <= 0) return;
+    }
+    f.hp -= damage;
     this.events.push({ type: 'hit', target: f.id, by, damage, from: { ...from } });
     if (f.hp <= 0) this.knockOut(f, by, false);
   }
 
   private knockOut(f: Fighter, by: string | null, fell: boolean): void {
     const credit = by && by !== f.id ? by : f.lastHitAge < RULES.creditTime ? f.lastHitBy : null;
-    f.respawn = RULES.respawnTime; f.hp = 0;
+    f.respawn = RULES.respawnTime; f.hp = 0; f.powers = noPowers(); f.flying = false;
     this.events.push({ type: 'knockout', target: f.id, by: credit, fell, pos: { ...f.pos } });
     if (this.over) return;
     f.falls++;
@@ -146,16 +180,32 @@ export class Match {
     let input = given ?? { ...NO_INPUT, yaw: f.yaw, pitch: f.pitch };
     if (f.isBot) { let mind = this.minds.get(f.id); if (!mind) this.minds.set(f.id, (mind = { retarget: 0, target: null, side: 1, sideTime: 0, hop: false, stuck: 0, wait: 1, miss: { x: 0, y: 0, z: 0 } })); input = thinkBot(this, f, mind, TICK); }
     if (this.over) input = { ...NO_INPUT, yaw: input.yaw, pitch: input.pitch };
+    this.drive(f, input, this.events);
+    if (f.pos.y < RULES.fallHeight) { this.knockOut(f, null, true); return; }
+    const gun = input.fire ? this.trigger(f) : null;
+    if (gun) { const shot = this.launch(f, gun); this.rockets.push(...shot.rockets); this.events.push(shot.event); }
+  }
+
+  /** Everything a fighter does alone: timers, running, jumping and flying. A browser repeats this to move its own fighter at once. */
+  protected drive(f: Fighter, input: Input, events: GameEvent[]): void {
     f.yaw = input.yaw; f.pitch = Math.max(-1.25, Math.min(1.1, input.pitch));
     f.safe = Math.max(0, f.safe - TICK); f.cool = Math.max(0, f.cool - TICK); f.lastHitAge += TICK;
-    moveFighter(f, input, this.arena, TICK, this.events);
+    for (const power of ['double', 'magnet'] as const) if (f.powers[power] > 0) {
+      f.powers[power] = Math.max(0, f.powers[power] - TICK); if (f.powers[power] === 0) events.push({ type: 'powerEnded', power, id: f.id });
+    }
+    moveFighter(f, input, this.arena, TICK, events);
     for (const b of this.barrels) { // barrels are solid
       const dx = f.pos.x - b.pos.x, dz = f.pos.z - b.pos.z, d = Math.hypot(dx, dz);
       if (b.respawn > 0 || d > 0.78 || d === 0 || f.pos.y > b.pos.y + 1.2 || f.pos.y + 1.7 < b.pos.y) continue;
       const moved = { x: b.pos.x + (dx / d) * 0.78, y: f.pos.y, z: b.pos.z + (dz / d) * 0.78 }; if (!this.arena.touches(moved, 0.36, 1.72)) f.pos = moved;
     }
-    if (f.pos.y < RULES.fallHeight) { this.knockOut(f, null, true); return; }
-    if (input.fire && f.cool === 0) this.fire(f);
+  }
+
+  /** Takes one shot out of the gun. Null when it is not ready yet. */
+  protected trigger(f: Fighter): GunId | null {
+    if (f.cool > 0) return null;
+    const id = f.gun; f.cool = gunOf(id).rate; f.safe = 0; f.shots++; f.ammo--; if (f.ammo <= 0) this.giveGun(f, 'boomer');
+    return id;
   }
 
   /** Where rockets go. People aim through the camera beside the shoulder, so we find what is under their crosshair. */
@@ -171,18 +221,18 @@ export class Match {
     return unit({ x: goal.x - muzzle.x, y: goal.y - muzzle.y, z: goal.z - muzzle.z });
   }
 
-  private fire(f: Fighter): void {
-    const id = f.gun, gun = gunOf(id); let muzzle: Vec3 = { x: f.pos.x + Math.cos(f.yaw) * 0.38, y: f.pos.y + 1.2, z: f.pos.z - Math.sin(f.yaw) * 0.38 };
+  /** The rockets of one shot */
+  protected launch(f: Fighter, id: GunId): { rockets: Rocket[]; event: GameEvent } {
+    const rockets: Rocket[] = [], gun = gunOf(id); let muzzle: Vec3 = { x: f.pos.x + Math.cos(f.yaw) * 0.38, y: f.pos.y + 1.2, z: f.pos.z - Math.sin(f.yaw) * 0.38 };
     const dir = this.aim(f, muzzle), tip = add(muzzle, dir, 1.05); if (!this.arena.solid(tip.x, tip.y, tip.z)) muzzle = tip;
     const count = gun.count ?? 1, spread = gun.spread ?? 0;
     for (let i = 0; i < count; i++) {
       let d = dir;
       if (count > 1) { const a = (i - (count - 1) / 2) * spread, c = Math.cos(a), s = Math.sin(a); d = { x: dir.x * c + dir.z * s, y: dir.y, z: dir.z * c - dir.x * s }; }
       else if (spread) d = unit({ x: dir.x + this.rng.range(-spread, spread), y: dir.y + this.rng.range(-spread, spread), z: dir.z + this.rng.range(-spread, spread) });
-      this.rockets.push({ id: this.ids++, gun: id, owner: f.id, pos: { ...muzzle }, vel: { x: d.x * gun.speed, y: d.y * gun.speed + (gun.gravity ? 4 : 0), z: d.z * gun.speed }, age: 0, bounces: gun.bounces ?? 0 });
+      rockets.push({ id: this.ids++, gun: id, owner: f.id, pos: { ...muzzle }, vel: { x: d.x * gun.speed, y: d.y * gun.speed + (gun.gravity ? 4 : 0), z: d.z * gun.speed }, age: 0, bounces: gun.bounces ?? 0, strong: f.powers.double > 0, shot: f.shots * 8 + i });
     }
-    this.events.push({ type: 'fired', by: f.id, gun: id, pos: muzzle, dir });
-    f.cool = gun.rate; f.safe = 0; f.ammo--; if (f.ammo <= 0) this.giveGun(f, 'boomer');
+    return { rockets, event: { type: 'fired', by: f.id, gun: id, pos: muzzle, dir } };
   }
 
   private stepRocket(r: Rocket): void {
@@ -201,7 +251,7 @@ export class Match {
       for (const b of this.barrels) if (b.respawn === 0 && this.near(r.pos, b.pos, 0.6, 1.3)) boom = true;
     }
     if (!boom && r.pos.y > -16) return;
-    this.rockets.splice(this.rockets.indexOf(r), 1); if (boom) this.explode(r.pos, gun.radius, gun.damage, r.owner);
+    this.rockets.splice(this.rockets.indexOf(r), 1); if (boom) this.explode(r.pos, gun.radius, gun.damage * (r.strong ? RULES.doubleDamage : 1), r.owner, { id: r.id, shot: r.shot });
   }
 
   private near(p: Vec3, feet: Vec3, width: number, height: number): boolean { return Math.hypot(p.x - feet.x, p.z - feet.z) < width && p.y > feet.y - 0.1 && p.y < feet.y + height; }
@@ -248,14 +298,27 @@ export class Match {
     }
   }
 
+  /** The closest fighter whose magnet reaches this. It never swaps a special gun that still has shots. */
+  private puller(d: Drop): Fighter | undefined {
+    const near = this.fighters.filter((f) => f.respawn === 0 && f.powers.magnet > 0 && (isPower(d.item) || f.gun === 'boomer') && distance(f.pos, d.pos) < RULES.magnetReach);
+    return near.sort((a, b) => distance(a.pos, d.pos) - distance(b.pos, d.pos))[0];
+  }
+
   private stepDrops(): void {
     this.nextDrop -= TICK;
-    if (this.nextDrop <= 0 && !this.over && this.drops.length < RULES.maxDrops) { this.nextDrop = this.rng.range(RULES.dropWait[0], RULES.dropWait[1]); this.dropGun(); }
+    this.nextPower -= TICK; const powers = this.drops.filter((d) => isPower(d.item)).length;
+    if (this.nextPower <= 0 && !this.over && powers < RULES.maxPowers) { this.nextPower = this.rng.range(RULES.powerWait[0], RULES.powerWait[1]); this.dropPower(); }
+    if (this.nextDrop <= 0 && !this.over && this.drops.length - powers < RULES.maxDrops) { this.nextDrop = this.rng.range(RULES.dropWait[0], RULES.dropWait[1]); this.dropGun(); }
     for (const d of [...this.drops]) {
       const rest = this.arena.top(d.pos.x, d.pos.z) + 0.95; if (rest < 0) d.life = 0;
-      if (d.pos.y > rest + 0.01) d.pos.y = Math.max(rest, d.pos.y - TICK * (d.landed ? 12 : 7.5)); else { d.landed = true; d.life -= TICK; }
+      const puller = this.puller(d); d.pulled = !!puller;
+      if (puller) { // straight to the chest, also through walls
+        const to = { x: puller.pos.x - d.pos.x, y: puller.pos.y + 0.9 - d.pos.y, z: puller.pos.z - d.pos.z }, far = Math.hypot(to.x, to.y, to.z);
+        d.pos = add(d.pos, unit(to), Math.min(far, RULES.magnetSpeed * TICK)); d.landed = true;
+      } else if (d.pos.y > rest + 0.01) d.pos.y = Math.max(rest, d.pos.y - TICK * (d.landed ? 12 : 7.5)); else { d.landed = true; d.life -= TICK; }
       const f = this.fighters.find((o) => o.respawn === 0 && Math.hypot(o.pos.x - d.pos.x, o.pos.z - d.pos.z) < 1.25 && Math.abs(o.pos.y + 0.8 - d.pos.y) < 1.7);
-      if (f) { this.giveGun(f, d.gun); f.cool = Math.max(f.cool, 0.2); this.events.push({ type: 'gunTaken', gun: d.gun, by: f.id, pos: { ...d.pos } }); }
+      if (f && isPower(d.item)) { this.givePower(f, d.item); this.events.push({ type: 'powerTaken', power: d.item, by: f.id, pos: { ...d.pos } }); }
+      else if (f && !isPower(d.item)) { this.giveGun(f, d.item); f.cool = Math.max(f.cool, 0.2); this.events.push({ type: 'gunTaken', gun: d.item, by: f.id, pos: { ...d.pos } }); }
       if (f || d.life <= 0) this.drops.splice(this.drops.indexOf(d), 1);
     }
   }

@@ -1,6 +1,9 @@
 {
   "name": "boomyard",
   "private": true,
+  "engines": {
+    "node": "24.x"
+  },
   "type": "module",
   "workspaces": [
     "packages/*",
@@ -8,13 +11,15 @@
   ],
   "scripts": {
     "test": "node --test \"packages/core/test/*.test.ts\"",
-    "types": "tsc -p packages/core && npm run types -w @boomyard/web",
-    "dev": "npm run dev -w @boomyard/web",
+    "types": "tsc -p packages/core && tsc -p apps/server && npm run types -w @boomyard/web",
+    "dev": "node scripts/dev.mjs",
     "build": "npm run build -w @boomyard/web",
     "start": "npm run start -w @boomyard/web",
+    "server": "npm run dev -w @boomyard/server",
+    "test:server": "node --test --test-force-exit --test-timeout=20000 \"apps/server/test/*.test.ts\"",
     "test:web": "node --test apps/web/test/*.test.mjs",
     "media": "node apps/web/scripts/make-media.mjs",
-    "format": "prettier --write \"apps/web/{app,components,game,lib,scripts,test}/**/*.{ts,tsx,css,mjs}\""
+    "format": "prettier --write \"apps/server/**/*.ts\" \"scripts/*.mjs\" \"packages/core/src/{online,protocol,powers}.ts\" \"apps/web/{app,components,game,lib,scripts,test}/**/*.{ts,tsx,css,mjs}\""
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

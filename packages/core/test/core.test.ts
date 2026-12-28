@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Arena, DROP_GUNS, GUNS, Match, NO_INPUT, RULES, SIZE, TICK, safeChoice, titleFor, type Fighter, type GameEvent, type GunId, type Input } from '../src/index.ts';
+import { Arena, DROP_GUNS, GUNS, POWERS, POWER_IDS, isPower, Match, NO_INPUT, RULES, SIZE, TICK, safeChoice, titleFor, type Fighter, type GameEvent, type GunId, type Input } from '../src/index.ts';
 
 /** Two people on an empty floor, a and b, looking at each other. */
 function duel(gap = 12) {
@@ -58,8 +58,40 @@ test('pushing someone off counts as your knockout, for a few seconds', () => { c
 test('ten knockouts end the match, and later ones do not count', () => { const { m, a, b } = duel(); a.score = 9; m.explode({ ...b.pos }, 2.3, 500, 'a'); assert.ok(m.over); b.respawn = 0; b.hp = 1; b.safe = 0; m.explode({ ...b.pos }, 2.3, 500, 'a'); assert.equal(a.score, 10); });
 test('the match ends when time runs out, and the best score wins', () => { const { m, b } = duel(30); b.score = 3; m.timeLeft = 0.1; const over = only(run(m, 0.5), 'over'); assert.equal(over.length, 1); assert.equal(over[0].winner, 'b'); });
 
-test('guns keep dropping in different places on the ground, six at most', () => { const m = new Match({ seed: 5, players: [] }); const e = run(m, 60); const drops = only(e, 'gunDropped'); assert.ok(drops.length >= 7); assert.ok(m.drops.length <= RULES.maxDrops); for (const d of drops) { assert.ok(DROP_GUNS.includes(d.gun)); assert.ok(m.arena.top(d.pos.x, d.pos.z) > 0); } assert.equal(new Set(drops.map((d) => d.pos.x.toFixed(2))).size, drops.length); });
+test('guns keep dropping in different places on the ground, six at most', () => { const m = new Match({ seed: 5, players: [] }); const e = run(m, 60); const drops = only(e, 'gunDropped'); assert.ok(drops.length >= 7); assert.ok(m.drops.filter((d) => !isPower(d.item)).length <= RULES.maxDrops); for (const d of drops) { assert.ok(DROP_GUNS.includes(d.gun)); assert.ok(m.arena.top(d.pos.x, d.pos.z) > 0); } assert.equal(new Set(drops.map((d) => d.pos.x.toFixed(2))).size, drops.length); });
 test('walking into a gun picks it up', () => { const { m, a } = duel(); const d = m.dropGun('hound', { x: 14, z: 44.5 }); d.pos.y = 3; run(m, 0.5, { a: { forward: 1 } }); assert.equal(a.gun, 'hound'); assert.ok(!m.drops.includes(d)); });
+
+test('power-ups fall too, two at most, and never the same one twice in a row', () => {
+  const m = new Match({ seed: 5, players: [] }); let most = 0; const powers: string[] = [];
+  for (let i = 0; i < 90 / TICK; i++) { for (const e of m.step()) if (e.type === 'powerDropped') powers.push(e.power); most = Math.max(most, m.drops.filter((d) => isPower(d.item)).length); }
+  assert.ok(powers.length >= 4); assert.equal(most, RULES.maxPowers); powers.forEach((p, i) => assert.notEqual(p, powers[i - 1]));
+});
+for (const id of POWER_IDS) test(`walking into the ${id} gives all of it`, () => { const { m, a } = duel(); m.dropPower(id, { x: 14, z: 44.5 }).pos.y = 3; const e = only(run(m, 0.5, { a: { forward: 1 } }), 'powerTaken'); assert.deepEqual(e.map((x) => [x.power, x.by]), [[id, 'a']]); assert.ok(a.powers[id] > POWERS[id].full * 0.9); });
+test('a shield takes 60 damage, and the rest comes through', () => {
+  const { m, b } = duel(); m.givePower(b, 'shield'); const hit = (damage: number) => { b.pos = { x: 25, y: 1.001, z: 44.5 }; m.explode({ x: 25, y: 1.8, z: 44.5 }, 2.3, damage, 'a'); };
+  hit(40); assert.deepEqual([b.hp, b.powers.shield], [100, 20]); hit(50); assert.deepEqual([b.hp, b.powers.shield], [70, 0]);
+  const e = run(m, TICK); assert.equal(only(e, 'powerEnded').length, 0);
+});
+test('a shielded fighter is still pushed, and the push still counts', () => { const { m, a, b } = duel(); m.givePower(b, 'shield'); m.explode({ x: 24, y: 1.5, z: 44.5 }, 2.3, 20, 'a'); assert.ok(b.vel.x > 3); b.pos = { x: -5, y: -13.9, z: 20 }; b.vel.y = -20; run(m, 0.1); assert.equal(a.score, 1); });
+test('the jetpack flies while jump is held, for three seconds, and not above the arena', () => {
+  const { m, a } = duel(30); m.givePower(a, 'jetpack'); run(m, 2); assert.equal(a.powers.jetpack, 3); // waiting costs nothing
+  let top = 0, burned = 0, ended = 0; for (let i = 0; i < 8 / TICK; i++) { ended += only(run(m, TICK, { a: { jump: true } }), 'powerEnded').length; top = Math.max(top, a.pos.y); if (a.flying) burned += TICK; }
+  assert.ok(top > 12 && top < 21, `flew to ${top}`); assert.ok(Math.abs(burned - 3) < 0.05, `burned ${burned}`); assert.equal(ended, 1); assert.equal(a.flying, false);
+});
+test('double damage hurts twice as much, and stops after eight seconds', () => {
+  const shoot = (power: boolean, wait = 0) => { const { m, a, b } = duel(9); if (power) m.givePower(a, 'double'); run(m, wait); b.hp = 1000; run(m, TICK, { a: { fire: true } }); run(m, 1); return 1000 - b.hp; };
+  assert.ok(Math.abs(shoot(true) - shoot(false) * 2) < 0.001); assert.ok(shoot(true, 7) > shoot(false) * 1.9); assert.equal(shoot(true, 8.1), shoot(false));
+});
+test('a magnet pulls close things, but does not swap a good gun', () => {
+  const pull = (gun: GunId, far: number, item: 'hornet' | 'shield') => { const { m, a } = duel(30); m.giveGun(a, gun); m.givePower(a, 'magnet'); const at = { x: 13 + far, z: 44.5 }, d = item === 'shield' ? m.dropPower(item, at) : m.dropGun(item, at); d.pos.y = 2; run(m, 2); return !m.drops.includes(d); };
+  assert.equal(pull('boomer', 10, 'hornet'), true); assert.equal(pull('boomer', 20, 'hornet'), false); assert.equal(pull('trident', 10, 'hornet'), false); assert.equal(pull('trident', 10, 'shield'), true);
+});
+test('a knockout takes all power-ups away', () => { const { m, b } = duel(); for (const id of POWER_IDS) m.givePower(b, id); m.explode({ ...b.pos }, 2.3, 500, 'a'); assert.deepEqual(Object.values(b.powers), [0, 0, 0, 0]); });
+test('bots use power-ups', () => {
+  const taken = new Set<string>(); let flew = 0;
+  for (let seed = 1; seed < 4; seed++) { const m = new Match({ seed, players: ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, name: id, isBot: true })) }); for (let i = 0; i < 180 / TICK; i++) { for (const e of m.step()) if (e.type === 'powerTaken') taken.add(e.power); if (m.fighters.some((f) => f.flying)) flew++; } }
+  assert.equal(taken.size, POWER_IDS.length); assert.ok(flew > 60);
+});
 
 test('running is the same speed in every direction', () => { for (const [forward, right] of [[1, 0], [0, 1], [1, 1], [-1, 1]]) { const { m, a } = duel(30); place(a, 28, 28); run(m, 0.6, { a: { forward, right } }); assert.ok(Math.abs(Math.hypot(a.vel.x, a.vel.z) - 8.6) < 0.01); } });
 test('standing still and running stay on the ground in every tick', () => { for (const forward of [0, 1]) { const { m, a } = duel(30); run(m, 0.1); for (let i = 0; i < 60; i++) { run(m, TICK, { a: { forward } }); assert.ok(a.grounded); } } });

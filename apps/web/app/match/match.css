@@ -144,10 +144,32 @@
     image-rendering: pixelated;
   }
 
-  .scores {
+  .left {
     position: absolute;
     left: var(--edge);
     top: 16px;
+  }
+  .room {
+    --c: var(--sun);
+    position: relative;
+    display: inline-block;
+    margin-top: 10px;
+    padding: 11px 16px 9px;
+    font-size: 22px;
+    line-height: 1;
+  }
+  .offline {
+    --c: var(--hot);
+    position: absolute;
+    left: 50%;
+    top: 34%;
+    transform: translateX(-50%);
+    padding: 18px 24px 16px;
+    font-size: 28px;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .scores {
     width: 206px;
     font-size: 24px;
     line-height: 1;
@@ -369,6 +391,46 @@
     font: 28px/1 var(--title);
     text-shadow: 3px 3px 0 var(--ink);
     margin-bottom: 8px;
+  }
+  .powers {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .powers .plate {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 46px;
+    padding: 0 14px 0 8px;
+    animation: power-in 0.25s steps(5);
+  }
+  .powers img {
+    width: 40px;
+    height: 40px;
+  }
+  .powers u {
+    display: block;
+    width: 46px;
+    height: 10px;
+    background: #0d0a12;
+  }
+  .powers i {
+    display: block;
+    height: 100%;
+    background: var(--c);
+  }
+  .powers .low i {
+    animation: power-low 0.3s steps(2) infinite;
+  }
+  .tag.power img {
+    width: 30px;
+    height: 30px;
+    scale: 1.15;
+  }
+  .number.blocked {
+    color: #8cc4ff;
   }
   .bar {
     position: relative;
@@ -625,6 +687,20 @@
     background: var(--cream);
   }
 }
+@keyframes power-in {
+  0% {
+    scale: 0.4;
+    opacity: 0;
+  }
+  70% {
+    scale: 1.15;
+  }
+}
+@keyframes power-low {
+  50% {
+    opacity: 0.25;
+  }
+}
 @keyframes feed-in {
   0% {
     translate: 60px 0;
@@ -777,9 +853,37 @@
     .plate {
       --step: 3px;
     }
-    .scores {
+    .powers {
+      justify-content: center;
+      gap: 4px;
+      margin-bottom: 6px;
+    }
+    .powers .plate {
+      height: 30px;
+      gap: 4px;
+      padding: 0 8px 0 5px;
+    }
+    .powers img {
+      width: 24px;
+      height: 24px;
+    }
+    .powers u {
+      width: 22px;
+      height: 6px;
+    }
+    .left {
       left: var(--left);
       top: 10px;
+    }
+    .room {
+      margin-top: 5px;
+      padding: 7px 11px 6px;
+      font-size: 17px;
+    }
+    .offline {
+      font-size: 20px;
+    }
+    .scores {
       width: 138px;
       font-size: 18px;
       gap: 2px;

@@ -148,6 +148,26 @@ class Sound {
       this.tone(f, f, 0.1, 0.11, 'square', this.out, this.c.currentTime + i * 0.055),
     );
   }
+  power() {
+    if (!this.ready) return;
+    [392, 523, 784, 1175].forEach((f, i) =>
+      this.tone(f, f * 1.5, 0.14, 0.09, 'triangle', this.out, this.c.currentTime + i * 0.05),
+    );
+  }
+  powerEnd() {
+    this.tone(620, 210, 0.22, 0.1, 'triangle');
+  }
+  block() {
+    this.tone(1250, 620, 0.12, 0.13, 'triangle');
+    this.noise(5000, 2500, 0.08, 0.08, this.out, undefined, 'highpass');
+  }
+  shieldBreak() {
+    this.noise(7000, 1200, 0.3, 0.2, this.out, undefined, 'highpass');
+    this.tone(900, 160, 0.3, 0.13);
+  }
+  jet() {
+    this.noise(1100, 380, 0.14, 0.11);
+  }
   hit() {
     this.tone(900, 1400, 0.06, 0.13);
   }

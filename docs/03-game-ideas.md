@@ -2,11 +2,11 @@
 
 Chosen on 28 December 2026. The picture quality comes first, then this list from top to bottom.
 
-## 1. Power-ups
+## 1. Power-ups (done)
 
 They fall from the sky like the guns, with their own colour of light.
 
-| Power-up | What it does (first numbers, to be tested) |
+| Power-up | What it does |
 |---|---|
 | Shield | Takes the next 60 damage |
 | Jetpack | Hold jump to fly, with 3 seconds of fuel |

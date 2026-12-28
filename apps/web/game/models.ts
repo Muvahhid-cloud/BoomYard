@@ -1,7 +1,7 @@
 // The shapes of guns and rockets.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { GUNS, type GunId } from '@boomyard/core';
+import { GUNS, isPower, type GunId, type ItemId, type PowerId } from '@boomyard/core';
 import { joinBoxes, paintMaterial } from './merge';
 const geos = new Map<string, THREE.BufferGeometry>();
 /** A box with soft edges. Boxes of the same size share one shape. */
@@ -56,6 +56,9 @@ function copyOf(name: string, build: () => THREE.Group) {
 }
 export const gunModel = (id: GunId) => copyOf(`gun ${id}`, () => buildGun(id));
 export const rocketModel = (id: GunId) => copyOf(`rocket ${id}`, () => buildRocket(id));
+export const powerModel = (id: PowerId) => copyOf(`power ${id}`, () => buildPower(id));
+/** Anything that falls from the sky */
+export const itemModel = (id: ItemId) => (isPower(id) ? powerModel(id) : gunModel(id));
 export const heartModel = () => copyOf('heart', buildHeart);
 export const barrelModel = () => copyOf('barrel', buildBarrel);
 
@@ -123,6 +126,73 @@ function buildRocket(id: GunId) {
     b(g, 0.06, 0.5, 0.18, w.color, 0, 0, 0.26);
   }
   g.scale.setScalar(w.size);
+  return g;
+}
+/** Power-ups are drawn with letters. Each letter is a small block with its own colour. */
+const POWER_ART: Record<PowerId, string[]> = {
+  shield: [
+    ' sssssss ',
+    'sbbbsbbbs',
+    'sbbbsbbbs',
+    'sbbbsbbbs',
+    'sssssssss',
+    'sbbbsbbbs',
+    ' sbbsbbs ',
+    '  sbsbs  ',
+    '   sss   ',
+  ],
+  jetpack: [
+    '  rr rr  ',
+    ' rrr rrr ',
+    ' www www ',
+    ' wgwkwgw ',
+    ' wgwkwgw ',
+    ' wwwkwww ',
+    ' www www ',
+    '  kk kk  ',
+    '  yy yy  ',
+  ],
+  double: ['ddddddddd', 'dppppwwwd', 'dppppppwd', 'dwpwpwwwd', 'dpwppwppd', 'dwpwpwwwd', 'ddddddddd'],
+  magnet: ['  mmmmm  ', ' mmmmmmm ', 'mmmmmmmmm', 'mmm   mmm', 'mmm   mmm', 'mmm   mmm', 'www   www', 'www   www'],
+};
+const POWER_COLORS: Record<string, string> = {
+  s: '#dfe9f5',
+  b: '#3f8df5',
+  r: '#ff5a2b',
+  w: '#fff3dc',
+  g: '#4a5570',
+  k: '#2a2230',
+  y: '#ffb52e',
+  d: '#4b2a86',
+  p: '#9a58f0',
+  m: '#f0324a',
+};
+function buildPower(id: PowerId) {
+  const g = new THREE.Group();
+  const art = POWER_ART[id];
+  // two halves back to back, so "2x" is never mirrored
+  for (const turn of [0, Math.PI]) {
+    const half = new THREE.Group();
+    half.rotation.y = turn;
+    art.forEach((line, y) =>
+      [...line].forEach((c, x) => {
+        if (c === ' ') return;
+        const thick = 'ykgp'.includes(c) ? 0.13 : 0.18;
+        b(
+          half,
+          0.132,
+          0.132,
+          thick,
+          POWER_COLORS[c],
+          (x - 4) * 0.13,
+          ((art.length - 1) / 2 - y) * 0.13,
+          thick / 2,
+          c === 'y',
+        );
+      }),
+    );
+    g.add(half);
+  }
   return g;
 }
 function buildHeart() {

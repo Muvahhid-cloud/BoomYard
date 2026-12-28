@@ -1,5 +1,17 @@
 // The words and numbers on top of the game. They change every frame, so they skip React and touch the page directly.
-import { GUNS, MOVE, type Fighter, type GameEvent, type Match, type Vec3 } from '@boomyard/core';
+import {
+  GUNS,
+  isPower,
+  itemOf,
+  MOVE,
+  POWERS,
+  POWER_IDS,
+  type Fighter,
+  type GameEvent,
+  type Match,
+  type PowerId,
+  type Vec3,
+} from '@boomyard/core';
 import * as THREE from 'three';
 import { drawKillScene } from './kill-scene';
 import { colorOf } from './skins';
@@ -29,6 +41,7 @@ export class Hud {
   private parts = new Map<string, HTMLElement>();
   private tags = new Map<number, HTMLElement>();
   /** Which skin everybody wears in this match */ readonly skins = new Map<string, number>();
+  private powerBars = new Map<PowerId, HTMLElement>();
   private messageTime = 0;
   private hurtGlow = 0;
   private attacker: Vec3 | null = null;
@@ -38,7 +51,7 @@ export class Hud {
 
   constructor(
     private root: HTMLElement,
-    private myId: string,
+    public myId: string,
   ) {
     drawKillScene(this.part('feed'));
   }
@@ -83,8 +96,12 @@ export class Hud {
 
   /** The small picture of a fighter, in the skin of this match */
   private face(id: string) {
+    return this.picture(`${id}-${this.skins.get(id) ?? 0}`);
+  }
+
+  private picture(name: string) {
     const picture = make('img') as HTMLImageElement;
-    picture.src = `/media/${id}-${this.skins.get(id) ?? 0}.png`;
+    picture.src = `/media/${name}.png`;
     picture.alt = '';
     return picture;
   }
@@ -120,10 +137,11 @@ export class Hud {
     while (feed.children.length > 4) feed.lastChild?.remove();
   }
 
-  hitSomeone(at: Vec3, damage: number, camera: THREE.Camera) {
+  /** `blocked` when a shield took the damage */
+  hitSomeone(at: Vec3, damage: number, camera: THREE.Camera, blocked = false) {
     replay(this.part('aim'), 'hit');
     if (damage < 1 || !this.project(at, 2.2, camera)) return;
-    const number = make('div', String(Math.round(damage)), 'number');
+    const number = make('div', String(Math.round(damage)), `number ${blocked ? 'blocked' : ''}`);
     number.style.left = `${(this.spot.x + 1) * 50}%`;
     number.style.top = `${(1 - this.spot.y) * 50}%`;
     number.style.fontSize = `${18 + Math.min(24, damage * 0.35)}px`;
@@ -133,6 +151,11 @@ export class Hud {
 
   gotHurt(from: Vec3 | null) {
     this.hurtGlow = 0.8;
+    this.showAttacker(from);
+  }
+
+  /** A mark that points to where the hit came from */
+  showAttacker(from: Vec3 | null) {
     if (!from) return;
     this.attacker = { ...from };
     this.attackerTime = 1.1;
@@ -160,6 +183,8 @@ export class Hud {
       (this.part('gun-picture') as HTMLImageElement).src = `/media/${me.gun}.png`;
     }
 
+    this.powers(me);
+
     const seconds = Math.ceil(match.timeLeft);
     this.part('clock').textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
     this.part('clock').classList.toggle('late', seconds <= LAST_SECONDS);
@@ -176,7 +201,33 @@ export class Hud {
     }
   }
 
-  /** Names and distances above the guns that have dropped */
+  /** Your power-ups, with a bar that shows how much is left */
+  private powers(me: Fighter) {
+    for (const id of POWER_IDS) {
+      let plate = this.powerBars.get(id);
+      const left = me.powers[id] / POWERS[id].full;
+      if (left > 0 && !plate) {
+        plate = make('div', '', 'plate');
+        plate.style.setProperty('--c', POWERS[id].color);
+        plate.setAttribute('aria-label', POWERS[id].name);
+        const bar = make('u');
+        bar.append(make('i'));
+        plate.append(this.picture(id), bar);
+        this.part('powers').append(plate);
+        this.powerBars.set(id, plate);
+      }
+      if (!plate) continue;
+      if (left <= 0) {
+        plate.remove();
+        this.powerBars.delete(id);
+        continue;
+      }
+      plate.querySelector('i')!.style.width = `${left * 100}%`;
+      plate.classList.toggle('low', left < 0.25);
+    }
+  }
+
+  /** Names and distances above everything that has dropped */
   dropTags(match: Match, views: Map<number, DropView>, me: Fighter, camera: THREE.Camera) {
     for (const [id, tag] of this.tags)
       if (!views.has(id)) {
@@ -189,12 +240,10 @@ export class Hud {
       let tag = this.tags.get(d.id);
       if (!tag) {
         tag = make('div', '', 'tag');
-        tag.style.setProperty('--c', GUNS[d.gun].color);
+        tag.style.setProperty('--c', itemOf(d.item).color);
+        tag.classList.toggle('power', isPower(d.item));
         const plate = make('div', '', 'plate');
-        const picture = make('img') as HTMLImageElement;
-        picture.src = `/media/${d.gun}.png`;
-        picture.alt = '';
-        plate.append(picture, make('b', GUNS[d.gun].name), make('span'));
+        plate.append(this.picture(d.item), make('b', itemOf(d.item).name), make('span'));
         tag.append(plate, make('i'));
         this.part('labels').append(tag);
         this.tags.set(d.id, tag);

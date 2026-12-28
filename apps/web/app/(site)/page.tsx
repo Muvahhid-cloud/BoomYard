@@ -1,4 +1,4 @@
-import { FIGHTERS, GUNS, type GunId } from '@boomyard/core';
+import { FIGHTERS, GUNS, POWERS, POWER_IDS, type GunId } from '@boomyard/core';
 import Link from 'next/link';
 import { Pixel } from '@/components/pixel';
 import { Trailer } from '@/components/trailer';
@@ -12,6 +12,7 @@ const CONTROLS = [
   ['Hearts', 'Walk into one to heal'],
   ['Red barrels', 'Shoot one near a rival'],
   ['New guns', 'Run to the coloured light'],
+  ['Jetpack', 'Hold jump to fly'],
 ];
 
 export default function Home() {
@@ -64,6 +65,19 @@ export default function Home() {
               <Pixel name={id} width={84} height={52} />
               <h3>{GUNS[id].name}</h3>
               <p>{GUNS[id].text}</p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="guns extras" id="extras">
+        <h2>And four unfair ones</h2>
+        <ul>
+          {POWER_IDS.map((id) => (
+            <li key={id}>
+              <Pixel name={id} width={52} height={52} />
+              <h3>{POWERS[id].name}</h3>
+              <p>{POWERS[id].text}</p>
             </li>
           ))}
         </ul>

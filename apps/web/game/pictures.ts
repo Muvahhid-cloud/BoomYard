@@ -1,8 +1,8 @@
 // Makes the website's small pixel pictures from the real 3D models. Only scripts/make-media.mjs uses this.
-import { FIGHTERS, GUNS, type GunId } from '@boomyard/core';
+import { FIGHTERS, GUNS, POWER_IDS, type GunId } from '@boomyard/core';
 import * as THREE from 'three';
 import { FighterView } from './fighter-view';
-import { gunModel } from './models';
+import { gunModel, powerModel } from './models';
 import { lookOf } from './skins';
 
 type Shot = { width: number; height: number; from: THREE.Vector3; to: THREE.Vector3; zoom: number };
@@ -13,6 +13,7 @@ const GUN: Shot = {
   to: new THREE.Vector3(0, 0.04, 0),
   zoom: 24,
 };
+const POWER: Shot = { ...GUN, width: 52, zoom: 20 };
 const FIGHTER: Shot = {
   width: 64,
   height: 64,
@@ -37,8 +38,21 @@ export function takePictures(): Record<string, string> {
     gun.rotation.set(0.12, 1.1, 0);
     pictures[id] = take(renderer, scene, gun, GUN);
   }
+  for (const id of POWER_IDS) {
+    const power = powerModel(id);
+    power.rotation.set(0.1, 0.45, 0);
+    pictures[id] = take(renderer, scene, power, POWER);
+  }
   const still = { dust() {}, jet() {} };
-  const pose = { vel: { x: 0, y: 0, z: 0 }, yaw: Math.PI + 0.4, pitch: 0, grounded: true, dashTime: 0, hp: 100 };
+  const pose = {
+    vel: { x: 0, y: 0, z: 0 },
+    yaw: Math.PI + 0.4,
+    pitch: 0,
+    grounded: true,
+    dashTime: 0,
+    flying: false,
+    hp: 100,
+  };
   for (const { id, name, color, skins } of FIGHTERS)
     skins.forEach((_, skin) => {
       const view = new FighterView(new THREE.Scene(), name, color, lookOf(id, skin));

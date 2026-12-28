@@ -1,13 +1,17 @@
 // Visits every page of the built website like a person would. Run "npm run build" first.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { open } from './browser.mjs';
+import { open, openGameServer } from './browser.mjs';
 
-let site, visit, shot, close;
+let site, visit, shot, close, gameServer;
 before(async () => {
-  ({ site, visit, shot, close } = await open(3199));
+  gameServer = openGameServer(3299); // the lobby wakes it up
+  ({ site, visit, shot, close } = await open(3199, undefined, 3299));
 });
-after(() => close?.());
+after(async () => {
+  gameServer.kill();
+  await close?.();
+});
 
 const chosen = (page) =>
     page.evaluate(() => [...document.querySelectorAll('input:checked')].map((i) => i.parentElement.textContent)),

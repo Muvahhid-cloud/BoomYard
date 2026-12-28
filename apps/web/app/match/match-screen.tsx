@@ -1,9 +1,13 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
+import type { Join } from '@boomyard/core';
+import { Connection, type Trouble } from '@/game/connection';
 import { FighterView } from '@/game/fighter-view';
-import { Game, type GameOptions, type GameState, type Result } from '@/game/game';
+import { Game, type GameCallbacks, type GameOptions, type GameState, type Result } from '@/game/game';
 import { PICTURE_MODES, savedMode, type PictureMode } from '@/game/picture';
+import { savedName } from '@/lib/name';
+import { gameServer } from '@/lib/server';
 import { turnSideways } from '@/lib/sideways';
 import './match.css';
 
@@ -13,8 +17,25 @@ declare global {
   }
 }
 
+export type MatchOptions = GameOptions & {
+  /** null is a match against bots, without a server */ mode: Join['mode'] | null;
+  code: string;
+  /** Address of the game server. null means port 3200 on the same computer as the website. */ server: string | null;
+};
+
+const TROUBLE: Record<Trouble, [title: string, text: string]> = {
+  'no-server': ['No answer', 'The game server cannot be reached. Check your internet, or try again in a minute.'],
+  'no-room': ['Room not found', 'Nobody is in a room with this code any more. Check the letters, or make a new room.'],
+  full: ['Room is full', 'Five people are already fighting there.'],
+  busy: ['Too many matches', 'All places are taken right now. Try again in a minute.'],
+  'old-version': ['New version', 'The game was updated. Load the page again.'],
+  'bad-message': ['Something broke', 'The server closed the connection. Load the page again.'],
+  elsewhere: ['Opened twice', 'You are playing this match in another tab.'],
+};
+const AGAIN: Trouble[] = ['no-server', 'busy', 'old-version', 'bad-message'];
+
 /** The whole match page. React draws the menus. The numbers on top of the game are changed by game/hud.ts. */
-export function MatchScreen({ fighter, skin, bots }: GameOptions) {
+export function MatchScreen({ fighter, skin, bots, mode, code, server }: MatchOptions) {
   const root = useRef<HTMLElement>(null),
     game = useRef<Game | null>(null);
   const [state, setState] = useState<GameState>('playing'),
@@ -22,33 +43,79 @@ export function MatchScreen({ fighter, skin, bots }: GameOptions) {
   const [soundOn, setSoundOn] = useState(true),
     [mouseSpeed, setMouseSpeed] = useState(1),
     [broken, setBroken] = useState(false);
+  const [trouble, setTrouble] = useState<Trouble | null>(null),
+    [linked, setLinked] = useState(true),
+    [slow, setSlow] = useState(false),
+    [room, setRoom] = useState(''),
+    [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    FighterView.font = getComputedStyle(document.documentElement).getPropertyValue('--font-title') || 'monospace';
-    try {
-      game.current = new Game(
-        root.current!,
-        { fighter, skin, bots },
-        {
-          state: (next, list) => {
-            setState(next);
-            setResults(list);
-          },
-          sound: setSoundOn,
-          ready: () => setReady(true),
-        },
-      );
-      window.boomyard = game.current; // for our tests, and for curious people
-    } catch (error) {
-      console.error(error);
-      setBroken(true);
-    }
-    return () => {
+    FighterView.font = getComputedStyle(document.documentElement).getPropertyValue('--title') || 'monospace';
+    const callbacks: GameCallbacks = {
+      state: (next, list) => {
+        setState(next);
+        setResults(list);
+      },
+      sound: setSoundOn,
+      ready: () => setReady(true),
+    };
+    const start = (online?: Connection) => {
+      try {
+        game.current = new Game(root.current!, { fighter, skin, bots }, callbacks, online);
+        window.boomyard = game.current; // for our tests, and for curious people
+      } catch (error) {
+        console.error(error);
+        setBroken(true);
+        online?.leave();
+      }
+    };
+    const stop = () => {
       game.current?.dispose();
       game.current = null;
       delete window.boomyard;
     };
-  }, [fighter, skin, bots]);
+    if (!mode) {
+      start();
+      return stop;
+    }
+
+    const connection = new Connection(
+      gameServer(server),
+      { mode, code, name: savedName(), fighter, skin },
+      {
+        match: (match, welcome) => {
+          if (game.current) game.current.restart();
+          else start(connection);
+          const taken = welcome.you !== fighter && game.current;
+          if (taken) game.current!.greet(match.me.id);
+          if (welcome.open) return;
+          setRoom(welcome.code);
+          // so a refresh comes back to the same room
+          history.replaceState(null, '', `/match?room=${welcome.code}&fighter=${fighter}&skin=${skin}`);
+        },
+        roster: () => game.current?.dressOnline(),
+        slow: () => setSlow(true),
+        linked: setLinked,
+        trouble: (what) => {
+          stop();
+          setTrouble(what);
+        },
+      },
+    );
+    return () => {
+      connection.leave();
+      stop();
+    };
+  }, [fighter, skin, bots, mode, code, server]);
+
+  const copyInvite = async () => {
+    try {
+      await navigator.clipboard.writeText(`${location.origin}/play?room=${room}`);
+      setCopied(true);
+    } catch {
+      // not allowed: the code is on the screen, so it can still be told to a friend
+    }
+  };
 
   const [picture, setPicture] = useState<PictureMode>(savedMode);
   const nextPicture = () => {
@@ -71,12 +138,38 @@ export function MatchScreen({ fighter, skin, bots }: GameOptions) {
       </main>
     );
 
+  if (trouble)
+    return (
+      <main className="loading">
+        <h1>{TROUBLE[trouble][0]}</h1>
+        <p>{TROUBLE[trouble][1]}</p>
+        <div className="row">
+          {AGAIN.includes(trouble) && (
+            <button className="button" onClick={() => location.reload()}>
+              Try again
+            </button>
+          )}
+          <Link className="button light" href={lobby}>
+            Back
+          </Link>
+        </div>
+      </main>
+    );
+
   return (
     <main ref={root} className="arena" data-state={state}>
       <h1 className="hidden">Boomyard match</h1>
       {!ready && (
         <div className="loading cover" role="status">
-          <strong>Building the yard</strong>
+          <strong>{slow ? 'Waking up the server' : mode ? 'Finding your match' : 'Building the yard'}</strong>
+          {slow && (
+            <>
+              <p>It sleeps when nobody plays. This can take a minute, and then your match starts by itself.</p>
+              <Link className="button" href={`/match?fighter=${fighter}&skin=${skin}`}>
+                Fight bots now
+              </Link>
+            </>
+          )}
         </div>
       )}
       <canvas aria-label="The match, seen from behind your fighter" />
@@ -91,7 +184,15 @@ export function MatchScreen({ fighter, skin, bots }: GameOptions) {
           <b data-hud="reload" />
         </div>
         <div data-hud="attacker" className="attacker" />
-        <div data-hud="scores" className="scores" />
+        <div className="left">
+          <div data-hud="scores" className="scores" />
+          {room && <div className="room plate">Room {room}</div>}
+        </div>
+        {!linked && ready && (
+          <div className="offline plate" role="status">
+            Connection lost. Trying again.
+          </div>
+        )}
         <div data-hud="clock" className="clock plate" />
         <div data-hud="feed" className="feed" />
         <div data-hud="message" className="message" aria-live="polite">
@@ -100,6 +201,7 @@ export function MatchScreen({ fighter, skin, bots }: GameOptions) {
         </div>
         <div data-hud="back" className="back" />
         <div className="health">
+          <div data-hud="powers" className="powers" />
           <strong data-hud="health-number" />
           <div className="bar">
             <i data-hud="health-slow" />
@@ -129,7 +231,7 @@ export function MatchScreen({ fighter, skin, bots }: GameOptions) {
       <section className="turn" aria-label="Turn your phone">
         <div className="phone" aria-hidden />
         <h2>Turn your phone</h2>
-        <p>The match waits for you.</p>
+        <p>{mode ? 'The match is running.' : 'The match waits for you.'}</p>
         <div className="row">
           {document.fullscreenEnabled && (
             <button className="button" onClick={() => void turnSideways()}>
@@ -144,7 +246,8 @@ export function MatchScreen({ fighter, skin, bots }: GameOptions) {
 
       {state === 'paused' && (
         <section className="menu paused" aria-label="Paused">
-          <h2>Paused</h2>
+          <h2>{mode ? 'Menu' : 'Paused'}</h2>
+          {mode && <p>The match goes on without you.</p>}
           <label>
             Aim speed{' '}
             <input
@@ -170,6 +273,11 @@ export function MatchScreen({ fighter, skin, bots }: GameOptions) {
             <button className="button light" onClick={() => game.current?.toggleSound()}>
               {soundOn ? 'Sound: on' : 'Sound: off'}
             </button>
+            {room && (
+              <button className="button light" onClick={() => void copyInvite()}>
+                {copied ? 'Link copied' : 'Copy invite link'}
+              </button>
+            )}
             <Link className="button light" href={lobby}>
               Leave
             </Link>
@@ -203,9 +311,13 @@ export function MatchScreen({ fighter, skin, bots }: GameOptions) {
             </tbody>
           </table>
           <div className="row">
-            <button className="button" autoFocus onClick={() => game.current?.restart()}>
-              Play again
-            </button>
+            {mode ? (
+              <p role="status">The next match starts in a moment.</p>
+            ) : (
+              <button className="button" autoFocus onClick={() => game.current?.restart()}>
+                Play again
+              </button>
+            )}
             <Link className="button light" href={lobby}>
               Leave
             </Link>

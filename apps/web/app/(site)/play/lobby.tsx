@@ -1,9 +1,12 @@
 'use client';
-import { FIGHTERS, safeChoice, type FighterId } from '@boomyard/core';
+import { cleanCode, FIGHTERS, NAME_LENGTH, safeChoice, type FighterId } from '@boomyard/core';
 import Link from 'next/link';
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useRouter } from 'next/navigation';
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import { FighterPreview } from '@/components/fighter-preview';
 import { Pixel } from '@/components/pixel';
+import { saveName, savedName } from '@/lib/name';
+import { wakeServer } from '@/lib/server';
 import { turnBack, turnSideways } from '@/lib/sideways';
 
 type Choice = { fighter: FighterId; skin: number };
@@ -12,13 +15,19 @@ const BOTS = ['easy', 'normal', 'hard'] as const,
 const color = (c: string) => ({ '--c': c }) as CSSProperties;
 
 /** Everything before a match: who you are, and who you play against. */
-export function Lobby({ asked }: { asked: Choice | null }) {
+export function Lobby({ asked, invited, server }: { asked: Choice | null; invited: string; server: string | null }) {
   const [choice, setChoice] = useState<Choice>(asked ?? { fighter: 'finn', skin: 0 }),
     [bots, setBots] = useState<(typeof BOTS)[number]>('normal');
+  const [name, setName] = useState(''),
+    [code, setCode] = useState(invited),
+    [wrongCode, setWrongCode] = useState(false);
+  const router = useRouter();
+  useEffect(() => setName(savedName()), []);
   const fighter = FIGHTERS.find((f) => f.id === choice.fighter)!;
 
   // Remember the last choice on this device. A link from the home page wins over it.
   useEffect(turnBack, []);
+  useEffect(() => wakeServer(server), [server]);
   useEffect(() => {
     if (asked) return;
     try {
@@ -35,6 +44,16 @@ export function Lobby({ asked }: { asked: Choice | null }) {
     } catch {
       /* not important */
     }
+  };
+
+  const me = `fighter=${fighter.id}&skin=${choice.skin}`;
+  const joinRoom = (event: FormEvent) => {
+    event.preventDefault();
+    const clean = cleanCode(code);
+    setWrongCode(!clean);
+    if (!clean) return;
+    void turnSideways();
+    router.push(`/match?room=${clean}&${me}`);
   };
 
   return (
@@ -91,18 +110,57 @@ export function Lobby({ asked }: { asked: Choice | null }) {
             </label>
           ))}
         </fieldset>
-        <Link
-          className="button"
-          onClick={() => void turnSideways()}
-          href={`/match?fighter=${fighter.id}&skin=${choice.skin}&bots=${bots}`}
-        >
+        <Link className="button" onClick={() => void turnSideways()} href={`/match?${me}&bots=${bots}`}>
           Start match
         </Link>
       </section>
 
       <section className="match online">
-        <h2>Fight people</h2>
-        <p>Quick matches and private rooms with a four-letter code are being built. Train on the bots until then.</p>
+        <h2>{invited ? `You are invited to room ${invited}` : 'Fight people'}</h2>
+        <label className="field">
+          Your name
+          <input
+            value={name}
+            maxLength={NAME_LENGTH}
+            placeholder="Guest"
+            autoComplete="nickname"
+            onChange={(e) => {
+              setName(e.target.value);
+              saveName(e.target.value);
+            }}
+          />
+        </label>
+        <div className="row">
+          <Link className="button" onClick={() => void turnSideways()} href={`/match?online=quick&${me}`}>
+            Quick match
+          </Link>
+          <Link className="button light" onClick={() => void turnSideways()} href={`/match?online=create&${me}`}>
+            Make a private room
+          </Link>
+        </div>
+        <form className="code" onSubmit={joinRoom}>
+          <label className="field">
+            Room code
+            <input
+              value={code}
+              maxLength={4}
+              placeholder="BCDF"
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+              aria-invalid={wrongCode}
+              aria-describedby="code-help"
+              onChange={(e) => {
+                setCode(e.target.value.toUpperCase());
+                setWrongCode(false);
+              }}
+            />
+          </label>
+          <button className={`button ${invited ? '' : 'light'}`}>Join room</button>
+        </form>
+        <p id="code-help" role="status">
+          {wrongCode ? 'A room code has four letters, without A, E, I, O, U and Y.' : 'Bots fight in the empty places.'}
+        </p>
       </section>
     </div>
   );

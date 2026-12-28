@@ -1,0 +1,18 @@
+# The live game server on Render. Render reads this file when you choose New > Blueprint.
+services:
+  - type: web
+    name: boomyard-server
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci --omit=dev --workspace=@boomyard/server
+    startCommand: node apps/server/src/main.ts
+    healthCheckPath: /health
+    # changes to the website alone do not restart running matches
+    buildFilter:
+      paths: [apps/server/**, packages/core/**, package.json, package-lock.json, render.yaml]
+    envVars:
+      - { key: NODE_VERSION, value: '24' }
+      - { key: HOST, value: 0.0.0.0 }
+      - { key: BEHIND_PROXY, value: '1' }
+      # Add ORIGINS in the Render dashboard, with the address of the website. Then no other website can connect.

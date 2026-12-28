@@ -20,6 +20,7 @@ Not in the first version: chat, friends list, payments, a phone app, more arenas
 - A match has 5 fighters and lasts 3 minutes. The first to 10 knockouts wins, or the best score when time ends. With the same score, fewer falls wins.
 - Everyone has 100 health and a Boomer launcher that never runs out.
 - A random gun drops every 4 to 7 seconds. A coloured light shows where it lands. At most 6 wait on the ground.
+- A random power-up drops every 9 to 14 seconds, and at most 2 wait on the ground. Shield: takes the next 60 damage. Jetpack: hold jump to fly, with 3 seconds of fuel. Double: rockets hurt twice as much for 8 seconds. Magnet: pulls power-ups, and guns while you hold the Boomer, from 14 blocks away for 12 seconds. You can have several at once, and a knockout takes them away.
 - Special guns have limited shots. After that you are back to the Boomer.
 - Blocks that nothing holds up any more fall down.
 - Red barrels explode when hit, can set each other off, and come back after 25 seconds.
@@ -69,21 +70,31 @@ Starting targets, to be measured and changed if needed: the match moves 60 times
 
 Rockets help us here. They fly slowly enough to see, so small delays are much less unfair than with instant bullets.
 
+**Measured on 29 December 2026:** with about 170 ms of uneven delay, running and jumping need no correction at all. Each player receives about 7 KB per second (29 KB before compression). Twenty full rooms use about 4% of one processor core.
+
+How the parts work (`packages/core/src/online.ts` and `apps/server/src/room.ts`):
+
+- Every tick, the browser numbers its controls, moves your fighter at once, and sends the controls. The server uses them in the same order and answers with the last number it used. The browser then takes the server's position and repeats only the newer controls.
+- The server uses at most one control per tick on average, so sending more does not make anyone faster.
+- Your rocket appears at once and flies a bit slower until it meets the real one.
+
 ## 6. Live messages
 
 | From browser to server | Meaning |
 |---|---|
-| `join` | Quick match, or a room code |
+| `join` | Quick match, a new private room, or a room code. A secret token gives an old place back |
 | `input` | Numbered controls: move, look, jump, dash, fire |
 
 | From server to browser | Meaning |
 |---|---|
-| `welcome` | Your id, the full arena, everyone in the match |
-| `snapshot` | Positions, health, and the last control number it used |
-| `event` | Rocket fired, explosion with destroyed and fallen blocks, gun dropped or taken, knockout |
-| `match:over` | Final table and new points |
+| `welcome` | Your fighter, the arena, everyone in the match. Also sent when a new match starts |
+| `snap` | 20 times a second: positions, health, what happened, and the last control number it used |
+| `roster` | Somebody joined or left |
+| `problem` | Why you cannot play: unknown code, full room, old version |
 
-Every message is checked before use. Impossible values and too many messages are rejected.
+Every message is checked before use. Impossible values, too many messages and too many connections are rejected.
+
+**Rooms:** five places. Bots fight in the empty ones, and a person who joins takes over a bot. When a connection is lost, a bot plays for you and your place waits for 60 seconds. If your fighter is already taken, you get a free one. After a match, the next one starts by itself 12 seconds later.
 
 ## 7. Database
 
@@ -104,7 +115,7 @@ Every message is checked before use. Impossible values and too many messages are
 apps/web/app          pages: home, lobby, ranking and match
 apps/web/components   parts used by several pages
 apps/web/game         the game screen: camera, controls, fighters, effects, sound
-apps/server           live game server (step 4)
+apps/server           live game server: rooms, connections, checks
 packages/core         movement, rockets, damage, drops, bots
 docs                  this plan and later decisions
 ```
@@ -120,9 +131,9 @@ Each step ends with something that works and is saved to GitHub.
 | 1 | Game core, taken out of the preview (done) | Tests cover damage, drops, gun ammo and score, without any graphics |
 | 2 | Website (done) | Home, lobby and ranking work on phone and desktop |
 | 3 | Game in the website, against bots (done) | It plays like the preview, inside the real website |
-| 4 | Live server and room codes | Two browsers move and fight in the same arena |
-| 5 | Smooth online play | It still feels good with 150 ms of added delay |
-| 6 | Quick match, bots in empty places, reconnecting | A page refresh does not end your match |
+| 4 | Live server and room codes (done) | Two browsers move and fight in the same arena |
+| 5 | Smooth online play (done) | It still feels good with 150 ms of added delay |
+| 6 | Quick match, bots in empty places, reconnecting (done) | A page refresh does not end your match |
 | 7 | Login, saved matches, ranking | Points stay after a restart |
 | 8 | Put it online | A public link works from two different networks |
 

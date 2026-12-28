@@ -1,3 +1,4 @@
+import type { ItemId, PowerId } from './powers.ts';
 import type { GunId } from './weapons.ts';
 
 export type Vec3 = { x: number; y: number; z: number };
@@ -27,6 +28,9 @@ export type Fighter = {
   falls: number;
   gun: GunId;
   ammo: number;
+  /** What is left of every power-up. 0 means you do not have it. */ powers: Record<PowerId, number>;
+  /** The jetpack is burning right now */ flying: boolean;
+  /** Shots fired so far. A browser uses it to find its own rockets again. */ shots: number;
   /** Seconds until the next shot */ cool: number;
   dashTime: number;
   dashCool: number;
@@ -41,8 +45,8 @@ export type Fighter = {
 export type Skill = 'easy' | 'normal' | 'hard';
 /** Heals whoever touches it. respawn: seconds until it is back. */
 export type Heart = { id: number; pos: Vec3; respawn: number };
-export type Rocket = { id: number; gun: GunId; owner: string; pos: Vec3; vel: Vec3; age: number; bounces: number };
-export type Drop = { id: number; gun: GunId; pos: Vec3; landed: boolean; life: number };
+export type Rocket = { id: number; gun: GunId; owner: string; pos: Vec3; vel: Vec3; age: number; bounces: number; /** Fired with double damage */ strong: boolean; /** Number of the shot times 8, plus its place in that shot */ shot: number };
+export type Drop = { id: number; item: ItemId; pos: Vec3; landed: boolean; life: number; /** A magnet is pulling it */ pulled: boolean };
 /** fuse: -1 is quiet, above 0 is about to blow up. respawn: seconds until it is back. */
 export type Barrel = { id: number; pos: Vec3; fuse: number; respawn: number; litBy: string | null };
 
@@ -50,7 +54,7 @@ export type Barrel = { id: number; pos: Vec3; fuse: number; respawn: number; lit
 export type GameEvent =
   | { type: 'fired'; by: string; gun: GunId; pos: Vec3; dir: Vec3 }
   | { type: 'bounced'; pos: Vec3 }
-  | { type: 'exploded'; pos: Vec3; radius: number; by: string | null; blocks: { index: number; kind: number }[]; fallen: { index: number; kind: number }[] }
+  | { type: 'exploded'; pos: Vec3; radius: number; by: string | null; rocket?: { id: number; shot: number }; blocks: { index: number; kind: number }[]; fallen: { index: number; kind: number }[] }
   | { type: 'hit'; target: string; by: string | null; damage: number; from: Vec3 }
   | { type: 'knockout'; target: string; by: string | null; fell: boolean; pos: Vec3 }
   | { type: 'spawned'; id: string }
@@ -59,6 +63,12 @@ export type GameEvent =
   | { type: 'dashed'; id: string }
   | { type: 'gunDropped'; gun: GunId; pos: Vec3 }
   | { type: 'gunTaken'; gun: GunId; by: string; pos: Vec3 }
+  | { type: 'powerDropped'; power: PowerId; pos: Vec3 }
+  | { type: 'powerTaken'; power: PowerId; by: string; pos: Vec3 }
+  /** Used up. A knockout also takes them away, but without this. */
+  | { type: 'powerEnded'; power: PowerId; id: string }
+  /** A shield took this damage */
+  | { type: 'blocked'; target: string; by: string | null; damage: number; from: Vec3 }
   | { type: 'healed'; id: string; pos: Vec3 }
   /** Everything farther than radius from the middle is about to fall */
   | { type: 'edgeWarning'; radius: number }
