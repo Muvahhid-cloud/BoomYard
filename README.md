@@ -1,4 +1,6 @@
 # Boomyard
+Test it out!
+https://boomyard-eta.vercel.app/
 
 An online third-person rocket battle in the browser. Every wall you hit falls apart, new guns and power-ups fall from the sky, and bots fill the empty places.
 
