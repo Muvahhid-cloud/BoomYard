@@ -11,17 +11,22 @@ const SHOTS = process.env.SHOTS; // a folder for screenshots
 export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Starts the game server for online tests */
-export function openGameServer(port) {
-  const main = path.join(web, '../server/src/main.ts');
-  return spawn(process.execPath, [main], { env: { ...process.env, PORT: String(port) }, stdio: 'ignore' });
+export function openGameServer(port, env = {}, file = '../server/src/main.ts') {
+  const main = path.join(web, file);
+  return spawn(process.execPath, [main], { env: { ...process.env, ...env, PORT: String(port) }, stdio: 'ignore' });
 }
 
-export async function open(port, chromeArgs = ['--use-angle=d3d11', '--ignore-gpu-blocklist'], gamePort = 3999) {
+export async function open(
+  port,
+  chromeArgs = ['--use-angle=d3d11', '--ignore-gpu-blocklist'],
+  gamePort = 3999,
+  env = {},
+) {
   const site = `http://localhost:${port}`;
   const next = path.join(web, '../../node_modules/next/dist/bin/next');
   const server = spawn(process.execPath, [next, 'start', '-p', String(port)], {
     cwd: web,
-    env: { ...process.env, GAME_SERVER: `ws://localhost:${gamePort}` },
+    env: { ...process.env, DATABASE_URL: 'memory', ...env, GAME_SERVER: `ws://localhost:${gamePort}` },
     stdio: 'ignore',
   });
   const browser = await puppeteer.launch({

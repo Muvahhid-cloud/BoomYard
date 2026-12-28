@@ -6,11 +6,14 @@
   "scripts": {
     "dev": "next dev -p 3100",
     "build": "next build",
+    "vercel-build": "node scripts/update-database.mjs && next build",
     "start": "next start -p 3100",
     "types": "tsc --noEmit"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.188.0",
@@ -19,6 +22,7 @@
   "dependencies": {
     "@boomyard/core": "^0.1.0",
     "next": "^16.5.3",
+    "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.188.0"

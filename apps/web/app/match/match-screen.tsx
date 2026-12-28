@@ -1,11 +1,12 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import type { Join } from '@boomyard/core';
+import type { Join, PointsNews } from '@boomyard/core';
 import { Connection, type Trouble } from '@/game/connection';
 import { FighterView } from '@/game/fighter-view';
 import { Game, type GameCallbacks, type GameOptions, type GameState, type Result } from '@/game/game';
 import { PICTURE_MODES, savedMode, type PictureMode } from '@/game/picture';
+import { accountName } from '@/lib/account-name';
 import { savedName } from '@/lib/name';
 import { gameServer } from '@/lib/server';
 import { turnSideways } from '@/lib/sideways';
@@ -32,7 +33,24 @@ const TROUBLE: Record<Trouble, [title: string, text: string]> = {
   'bad-message': ['Something broke', 'The server closed the connection. Load the page again.'],
   elsewhere: ['Opened twice', 'You are playing this match in another tab.'],
 };
+/** Asks our website for a ticket, but only when somebody is logged in */
+async function getTicket(): Promise<string> {
+  if (!accountName()) return '';
+  const response = await fetch('/api/ticket', { signal: AbortSignal.timeout(4000) });
+  return response.ok ? (await response.json()).ticket : '';
+}
+
 const AGAIN: Trouble[] = ['no-server', 'busy', 'old-version', 'bad-message'];
+
+function pointsText(news: PointsNews | null, isPrivate: boolean, isPlayer: boolean): string {
+  if (isPrivate) return 'Private rooms bring no points.';
+  if (!isPlayer) return 'Log in before the next match to get points.';
+  if (!news) return 'Counting your points';
+  if ('change' in news) return `${news.change < 0 ? '' : '+'}${news.change} points. You have ${news.points} now.`;
+  return news.missing === 'short'
+    ? 'No points: play at least half of a match.'
+    : 'Your points could not be saved this time.';
+}
 
 /** The whole match page. React draws the menus. The numbers on top of the game are changed by game/hud.ts. */
 export function MatchScreen({ fighter, skin, bots, mode, code, server }: MatchOptions) {
@@ -47,7 +65,8 @@ export function MatchScreen({ fighter, skin, bots, mode, code, server }: MatchOp
     [linked, setLinked] = useState(true),
     [slow, setSlow] = useState(false),
     [room, setRoom] = useState(''),
-    [copied, setCopied] = useState(false);
+    [copied, setCopied] = useState(false),
+    [news, setNews] = useState<PointsNews | null>(null);
 
   useEffect(() => {
     FighterView.font = getComputedStyle(document.documentElement).getPropertyValue('--title') || 'monospace';
@@ -84,6 +103,7 @@ export function MatchScreen({ fighter, skin, bots, mode, code, server }: MatchOp
       { mode, code, name: savedName(), fighter, skin },
       {
         match: (match, welcome) => {
+          setNews(null);
           if (game.current) game.current.restart();
           else start(connection);
           const taken = welcome.you !== fighter && game.current;
@@ -96,11 +116,13 @@ export function MatchScreen({ fighter, skin, bots, mode, code, server }: MatchOp
         roster: () => game.current?.dressOnline(),
         slow: () => setSlow(true),
         linked: setLinked,
+        points: setNews,
         trouble: (what) => {
           stop();
           setTrouble(what);
         },
       },
+      getTicket,
     );
     return () => {
       connection.leave();
@@ -310,9 +332,14 @@ export function MatchScreen({ fighter, skin, bots, mode, code, server }: MatchOp
               ))}
             </tbody>
           </table>
+          {mode && (
+            <p className="points" role="status">
+              {pointsText(news, room !== '', accountName() !== '')}
+            </p>
+          )}
           <div className="row">
             {mode ? (
-              <p role="status">The next match starts in a moment.</p>
+              <p>The next match starts in a moment.</p>
             ) : (
               <button className="button" autoFocus onClick={() => game.current?.restart()}>
                 Play again

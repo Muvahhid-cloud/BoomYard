@@ -1,32 +1,18 @@
-import { titleFor } from '@boomyard/core';
+import { database, hasDatabase } from './db';
+import { getRanking, placeOf, type RankedPlayer } from './players';
+import { currentPlayer } from './session';
 
-export type RankedPlayer = {
-  place: number;
-  name: string;
-  title: string;
-  points: number;
-  wins: number;
-  matches: number;
-};
+export type RankingPage = { players: RankedPlayer[]; me: RankedPlayer | null };
 
-// Sample players. In step 7 this list comes from the database, and nothing else on the page has to change.
-const SAMPLE = [
-  ['Player one', 1840, 42, 61],
-  ['Player two', 1715, 38, 66],
-  ['Player three', 1590, 31, 58],
-  ['Player four', 1465, 24, 57],
-  ['Player five', 1320, 15, 44],
-  ['Player six', 1205, 6, 21],
-  ['Player seven', 1130, 3, 19],
-] as const;
-
-export async function getRanking(): Promise<RankedPlayer[]> {
-  return SAMPLE.map(([name, points, wins, matches], i) => ({
-    place: i + 1,
-    name,
-    points,
-    wins,
-    matches,
-    title: titleFor(points),
-  }));
+/** Null when the database is away. The rest of the website works without it. */
+export async function loadRanking(): Promise<RankingPage | null> {
+  if (!hasDatabase()) return null;
+  try {
+    const db = await database();
+    const [players, player] = await Promise.all([getRanking(db), currentPlayer()]);
+    return { players, me: player && (await placeOf(db, player.id)) };
+  } catch (error) {
+    console.error('The ranking did not load', error);
+    return null;
+  }
 }

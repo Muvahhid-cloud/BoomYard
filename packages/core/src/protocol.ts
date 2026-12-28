@@ -23,6 +23,7 @@ export type Join = {
     'quick' | 'create' | 'join';
   code: string;
   /** Gives you your old place back after a lost connection */ token: string;
+  /** Proves who you are, signed by the website. Empty for guests. */ ticket: string;
 };
 /** `first` is the number of the first controls in the list. The others count up from there. */
 export type Controls = { t: 'input'; first: number; list: Input[] };
@@ -68,7 +69,10 @@ export type Welcome = {
   world: World;
   me: OwnState;
 };
-export type ServerMessage = Welcome | Snapshot | { t: 'roster'; roster: Seat[] } | { t: 'problem'; problem: Problem };
+/** After a quick match, for signed-in players. No change: played too little, or the website did not answer. */
+export type PointsNews = { t: 'points'; change: number; points: number } | { t: 'points'; missing: 'short' | 'lost' };
+export type ServerMessage =
+  Welcome | Snapshot | PointsNews | { t: 'roster'; roster: Seat[] } | { t: 'problem'; problem: Problem };
 
 export const ITEMS: readonly ItemId[] = [...(Object.keys(GUNS) as GunId[]), ...POWER_IDS];
 const round = (n: number, steps: number) => Math.round(n * steps) / steps;
@@ -215,8 +219,10 @@ export function readClientMessage(text: string): ClientMessage | null {
   if (m.t === 'join') {
     const mode = m.mode === 'create' || m.mode === 'join' ? m.mode : 'quick';
     const token = typeof m.token === 'string' && m.token.length < 64 ? m.token : '';
+    const ticket = typeof m.ticket === 'string' && m.ticket.length < 600 ? m.ticket : '';
+    const [name, code] = [cleanName(m.name), cleanCode(m.code)];
     const { fighter, skin } = safeChoice(m.fighter, m.skin);
-    return { t: 'join', v: Number(m.v), name: cleanName(m.name), fighter, skin, mode, code: cleanCode(m.code), token };
+    return { t: 'join', v: Number(m.v), name, fighter, skin, mode, code, token, ticket };
   }
 
   if (m.t !== 'input' || !Number.isSafeInteger(m.first) || (m.first as number) < 1) return null;

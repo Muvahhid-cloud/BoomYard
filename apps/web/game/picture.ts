@@ -28,6 +28,7 @@ const screenSharpness = (most: number) => Math.min(devicePixelRatio, most);
 const LEVELS: Level[] = [
   { sharpness: Math.max(1.25, screenSharpness(2)), effects: true, corners: true, shadows: 4096 },
   { sharpness: screenSharpness(1.5), effects: true, corners: false, shadows: 2048 },
+  { sharpness: screenSharpness(1.25), effects: false, corners: false, shadows: 2048 },
   { sharpness: screenSharpness(1), effects: false, corners: false, shadows: 2048 },
   { sharpness: 0.75, effects: false, corners: false, shadows: 1024 },
 ];

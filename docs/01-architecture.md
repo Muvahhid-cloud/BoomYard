@@ -96,18 +96,33 @@ Every message is checked before use. Impossible values, too many messages and to
 
 **Rooms:** five places. Bots fight in the empty ones, and a person who joins takes over a bot. When a connection is lost, a bot plays for you and your place waits for 60 seconds. If your fighter is already taken, you get a free one. After a match, the next one starts by itself 12 seconds later.
 
-## 7. Database
+## 7. Accounts and database
 
 | Table | Main columns |
 |---|---|
-| `players` | id, name, is_guest, points, fighter, skin, created_at |
-| `accounts` | player_id, login details |
-| `matches` | id, arena, started_at, ended_at |
-| `match_players` | match_id, player_id, place, knockouts, falls, points_change |
+| `players` | name, password hash, points, wins, matches |
+| `sessions` | hash of the login token, player, end date |
+| `matches` | id, number of people, end time |
+| `match_players` | match, player, fighter, place, knockouts, falls, points change |
+| `attempts` | counts logins, against guessing passwords |
 
-- The match and all points are saved together in one transaction.
-- Guests and bots are not ranked.
-- We store as little personal data as possible.
+**How points get into the database**
+
+1. You log in on the website. Before a match, it gives your browser a signed ticket with your name, good for two minutes.
+2. The game server checks the signature, so nobody can play as somebody else.
+3. After a quick match, the game server sends the places to the website, also signed.
+4. The website saves the match and all points in one transaction. The same result can arrive twice, but it counts only once.
+
+Only the website can reach the database. The two servers trust each other because both know `GAME_SECRET`.
+
+**Points:** everybody starts with 1200. The places bring +16, +8, +2, -6 and -12, and every signed-in player behind you brings 4 more. Private rooms do not count, because friends could let each other win. You must play at least half of the match yourself.
+
+**Safety**
+
+- Passwords are saved with scrypt, which is slow on purpose. Login tokens are saved only as hashes.
+- The login cookie cannot be read by scripts, and too many wrong tries are stopped.
+- We save no email. That means less personal data, but a lost password cannot be reset.
+- Everybody can delete their account, with all of its matches.
 
 ## 8. Folders
 
@@ -134,8 +149,8 @@ Each step ends with something that works and is saved to GitHub.
 | 4 | Live server and room codes (done) | Two browsers move and fight in the same arena |
 | 5 | Smooth online play (done) | It still feels good with 150 ms of added delay |
 | 6 | Quick match, bots in empty places, reconnecting (done) | A page refresh does not end your match |
-| 7 | Login, saved matches, ranking | Points stay after a restart |
-| 8 | Put it online | A public link works from two different networks |
+| 7 | Login, saved matches, ranking (built) | Points stay after a restart |
+| 8 | Put it online (done) | A public link works from two different networks |
 
 ## 10. Testing
 

@@ -3,6 +3,7 @@ import {
   OnlineMatch,
   PROTOCOL,
   type Join,
+  type PointsNews,
   type Problem,
   type Seat,
   type ServerMessage,
@@ -18,6 +19,7 @@ export type ConnectionCallbacks = {
   /** The server takes long to answer. A free server sleeps when nobody plays. */ slow(): void;
   /** False while the connection is lost and we try again */ linked(linked: boolean): void;
   trouble(trouble: Trouble): void;
+  /** After a quick match, for signed-in players */ points(news: PointsNews): void;
 };
 
 const PLACE = 'boomyard-place'; // this tab's place in a room
@@ -45,6 +47,7 @@ export class Connection {
     private url: string,
     private choice: JoinChoice,
     private tell: ConnectionCallbacks,
+    /** Asks the website who we are. Empty for guests. */ private getTicket: () => Promise<string>,
   ) {
     this.watch = window.setInterval(() => {
       const now = performance.now();
@@ -75,12 +78,16 @@ export class Connection {
   }
 
   private connect() {
+    // asked every time, because a ticket is only good for two minutes
+    const ticket = this.getTicket().catch(() => '');
     const socket = (this.socket = new WebSocket(this.url));
     this.began = performance.now();
-    socket.onopen = () => {
+    socket.onopen = async () => {
       this.heard = performance.now();
+      const mine = await ticket;
+      if (socket.readyState !== WebSocket.OPEN) return;
       const token = sessionStorage.getItem(PLACE) ?? '';
-      const join: Join = { t: 'join', v: PROTOCOL, ...this.choice, token };
+      const join: Join = { t: 'join', v: PROTOCOL, ...this.choice, token, ticket: mine };
       socket.send(JSON.stringify(join));
     };
     socket.onmessage = ({ data }) => this.read(JSON.parse(data) as ServerMessage, socket);
@@ -94,6 +101,7 @@ export class Connection {
       this.match?.setRoster(message.roster);
       this.tell.roster(message.roster);
     }
+    if (message.t === 'points') this.tell.points(message);
     if (message.t === 'problem') {
       this.end();
       this.tell.trouble(message.problem);

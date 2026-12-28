@@ -15,5 +15,8 @@ services:
       - { key: NODE_VERSION, value: '24' }
       - { key: HOST, value: 0.0.0.0 }
       - { key: BEHIND_PROXY, value: '1' }
+      # match results go here. Render makes the secret, and the website on Vercel needs the same one.
+      - { key: WEBSITE, value: https://boomyard-eta.vercel.app }
+      - { key: GAME_SECRET, generateValue: true }
       # only this website can connect
       - { key: ORIGINS, value: https://boomyard-eta.vercel.app }

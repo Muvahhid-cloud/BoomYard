@@ -676,3 +676,172 @@ tbody th {
 .loading p {
   max-width: 26em;
 }
+
+.nav nav {
+  flex-wrap: wrap;
+}
+.ranking tr.me {
+  background: var(--sun);
+  color: var(--ink);
+}
+.ranking > p,
+.account > p,
+.account details p {
+  max-width: 34em;
+}
+.podium li:nth-child(1) {
+  grid-column: 2;
+}
+.podium li:nth-child(2) {
+  grid-column: 1;
+}
+.podium li {
+  grid-row: 1;
+  overflow-wrap: anywhere;
+}
+
+.login {
+  min-height: calc(100svh - 72px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 32px;
+  padding: clamp(36px, 5vw, 64px) var(--side) 0;
+  background: var(--hot);
+  color: var(--ink);
+}
+.login > .pixel {
+  width: min(42vw, 480px);
+}
+.login-box {
+  display: grid;
+  gap: 24px;
+  align-self: center;
+  max-width: 25em;
+  padding-bottom: 48px;
+}
+.login h1,
+.account h1 {
+  font-size: clamp(24px, 3.4vw, 46px);
+  overflow-wrap: anywhere;
+}
+.login a,
+.online p a {
+  color: inherit;
+  text-underline-offset: 4px;
+}
+.account-form {
+  display: grid;
+  justify-items: start;
+  gap: 18px;
+}
+.account-form,
+.account-form .field,
+.login-box {
+  grid-template-columns: minmax(0, 1fr);
+}
+.account-form .field {
+  width: min(13em, 100%);
+}
+.account-form .field input {
+  width: 100%;
+}
+.account-form .button,
+.account header .button {
+  border: 0;
+  cursor: pointer;
+}
+.button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.account-form [role='status'] {
+  background: var(--ink);
+  color: var(--cream);
+  padding: 10px 14px;
+}
+.account-form [role='status']:empty {
+  display: none;
+}
+
+.account {
+  min-height: calc(100svh - 72px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 28px;
+  padding: clamp(28px, 4vw, 48px) var(--side) 72px;
+  background: var(--night);
+}
+.account header {
+  width: 100%;
+  max-width: 1040px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px 28px;
+}
+.account header > .pixel {
+  width: 130px;
+}
+.account header form {
+  margin-left: auto;
+}
+.account header p {
+  color: var(--sun);
+  font-size: 34px;
+}
+.numbers {
+  margin: 0;
+  width: 100%;
+  max-width: 1040px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 14px;
+}
+.numbers div {
+  background: var(--teal);
+  padding: 14px 18px 18px;
+}
+.numbers dd {
+  margin: 4px 0 0;
+  font: 24px/1.4 var(--title);
+  color: var(--sun);
+}
+.account h2 {
+  font-size: 22px;
+}
+.account tbody tr {
+  border-top-color: var(--night);
+}
+/* the ranking has words in its third column, here all of them are numbers */
+.history th:nth-child(3),
+.history td:nth-child(3) {
+  display: table-cell;
+  text-align: right;
+}
+.history th:nth-child(6),
+.history td:nth-child(6) {
+  display: table-cell;
+}
+.account summary {
+  cursor: pointer;
+  font-size: 30px;
+}
+.account details[open] summary {
+  margin-bottom: 20px;
+}
+.account details p {
+  margin-bottom: 18px;
+}
+@media (max-width: 800px) {
+  .login > .pixel {
+    display: none;
+  }
+}
+@media (max-width: 560px) {
+  .history th:nth-child(5),
+  .history td:nth-child(5) {
+    display: none;
+  }
+}

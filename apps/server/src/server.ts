@@ -12,8 +12,9 @@ import {
   type Problem,
   type ServerMessage,
 } from '@boomyard/core';
+import { readNote } from '@boomyard/core/signed';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { Room, type Client } from './room.ts';
+import { Room, type Client, type Report } from './room.ts';
 
 export type ServerOptions = {
   port: number;
@@ -22,6 +23,8 @@ export type ServerOptions = {
   mostRooms?: number;
   /** Connections from one address */ mostFromOne?: number;
   /** The host passes players on, and writes their real address into a header */ behindProxy?: boolean;
+  /** Shared with the website. Without it, everybody is a guest. */ secret?: string;
+  /** Where results of quick matches go */ report?: Report;
 };
 export type GameServer = { port: number; rooms: Map<string, Room>; close(): Promise<void> };
 
@@ -38,7 +41,7 @@ const LIMITS = {
 };
 
 export async function startServer(options: ServerOptions): Promise<GameServer> {
-  const { origins = [], mostRooms = 100, mostFromOne = 20, behindProxy = false } = options;
+  const { origins = [], mostRooms = 100, mostFromOne = 20, behindProxy = false, secret = '', report } = options;
   const rooms = new Map<string, Room>();
   const fromAddress = new Map<string, number>();
 
@@ -61,13 +64,14 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
     let code = '';
     do code = Array.from({ length: 4 }, () => CODE_LETTERS[randomInt(CODE_LETTERS.length)]).join('');
     while (rooms.has(code));
-    const room = new Room(code, isOpen);
+    const room = new Room(code, isOpen, report);
     rooms.set(code, room);
     return room;
   }
 
-  function findRoom(join: Join): Room | Problem {
-    const mine = join.token ? [...rooms.values()].find((room) => room.has(join.token)) : undefined;
+  function findRoom(join: Join, member: string | null): Room | Problem {
+    const all = [...rooms.values()];
+    const mine = all.find((room) => room.has(join.token)) ?? all.find((room) => room.has('', member));
     // an old place counts, but not when somebody asks for a different room
     if (mine && join.mode !== 'create' && (join.mode === 'quick' || mine.code === join.code)) return mine;
     if (join.mode === 'join') return rooms.get(join.code) ?? 'no-room';
@@ -130,10 +134,11 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
       }
       if (room) return refuse('bad-message');
       if (message.v !== PROTOCOL) return refuse('old-version');
-      const found = findRoom(message);
+      const member = readNote('ticket', message.ticket, secret);
+      const found = findRoom(message, member?.id ?? null);
       if (typeof found === 'string') return refuse(found);
       clearTimeout(lateToJoin);
-      id = found.join(message, client);
+      id = found.join(message, client, member);
       if (!id) return refuse('full');
       room = found;
     });

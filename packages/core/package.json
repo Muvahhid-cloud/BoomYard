@@ -1,1 +1,10 @@
-{ "name": "@boomyard/core", "version": "0.1.0", "private": true, "type": "module", "exports": "./src/index.ts" }
+{
+  "name": "@boomyard/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./signed": "./src/signed.ts"
+  }
+}

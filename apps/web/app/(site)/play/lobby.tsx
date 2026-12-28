@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import { FighterPreview } from '@/components/fighter-preview';
 import { Pixel } from '@/components/pixel';
+import { accountName } from '@/lib/account-name';
 import { saveName, savedName } from '@/lib/name';
 import { wakeServer } from '@/lib/server';
 import { turnBack, turnSideways } from '@/lib/sideways';
@@ -18,11 +19,15 @@ const color = (c: string) => ({ '--c': c }) as CSSProperties;
 export function Lobby({ asked, invited, server }: { asked: Choice | null; invited: string; server: string | null }) {
   const [choice, setChoice] = useState<Choice>(asked ?? { fighter: 'finn', skin: 0 }),
     [bots, setBots] = useState<(typeof BOTS)[number]>('normal');
+  const [account, setAccount] = useState('');
   const [name, setName] = useState(''),
     [code, setCode] = useState(invited),
     [wrongCode, setWrongCode] = useState(false);
   const router = useRouter();
-  useEffect(() => setName(savedName()), []);
+  useEffect(() => {
+    setName(savedName());
+    setAccount(accountName());
+  }, []);
   const fighter = FIGHTERS.find((f) => f.id === choice.fighter)!;
 
   // Remember the last choice on this device. A link from the home page wins over it.
@@ -117,19 +122,28 @@ export function Lobby({ asked, invited, server }: { asked: Choice | null; invite
 
       <section className="match online">
         <h2>{invited ? `You are invited to room ${invited}` : 'Fight people'}</h2>
-        <label className="field">
-          Your name
-          <input
-            value={name}
-            maxLength={NAME_LENGTH}
-            placeholder="Guest"
-            autoComplete="nickname"
-            onChange={(e) => {
-              setName(e.target.value);
-              saveName(e.target.value);
-            }}
-          />
-        </label>
+        {account ? (
+          <p>You fight as {account}. Quick matches bring points.</p>
+        ) : (
+          <>
+            <label className="field">
+              Your name
+              <input
+                value={name}
+                maxLength={NAME_LENGTH}
+                placeholder="Guest"
+                autoComplete="nickname"
+                onChange={(e) => {
+                  setName(e.target.value);
+                  saveName(e.target.value);
+                }}
+              />
+            </label>
+            <p>
+              Guests get no points. <Link href="/login">Log in</Link> to be in the ranking.
+            </p>
+          </>
+        )}
         <div className="row">
           <Link className="button" onClick={() => void turnSideways()} href={`/match?online=quick&${me}`}>
             Quick match

@@ -7,6 +7,7 @@ import {
   type GameEvent,
   type Input,
   type Join,
+  type PointsNews,
   type ServerMessage,
   type Welcome,
 } from '@boomyard/core';
@@ -24,6 +25,7 @@ export class FakePlayer {
   closed = false;
   welcomes = 0;
   bytes = 0;
+  points: PointsNews[] = [];
   events: GameEvent[] = [];
   corrections: number[] = [];
   hold: Partial<Input> = {};
@@ -42,6 +44,7 @@ export class FakePlayer {
       mode: 'quick',
       code: '',
       token: '',
+      ticket: '',
     };
     this.socket.onopen = () => this.send(JSON.stringify({ ...first, ...join }));
     this.socket.onclose = () => (this.closed = true);
@@ -73,8 +76,13 @@ export class FakePlayer {
     return this;
   }
 
-  leave(): void {
+  /** Sends nothing any more, but stays connected */
+  stop(): void {
     clearInterval(this.timer);
+  }
+
+  leave(): void {
+    this.stop();
     this.socket.close();
   }
 
@@ -82,6 +90,7 @@ export class FakePlayer {
     this.bytes += text.length;
     const message = JSON.parse(text) as ServerMessage;
     if (message.t === 'problem') this.problem = message.problem;
+    if (message.t === 'points') this.points.push(message);
     if (message.t === 'roster') this.match?.setRoster(message.roster);
     if (message.t === 'welcome') {
       this.welcome = message;

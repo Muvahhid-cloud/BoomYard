@@ -21,6 +21,7 @@ for (const [name, url] of [
   ['home', '/'],
   ['play', '/play'],
   ['ranking', '/ranking'],
+  ['login', '/login'],
 ])
   for (const width of [1280, 768, 390])
     test(`${name} fits a ${width} px screen and has no errors`, async () => {
@@ -32,7 +33,9 @@ for (const [name, url] of [
           await new Promise((r) => setTimeout(r, 40));
         }
         scrollTo(0, 0);
-        await Promise.all([...document.images].map((i) => i.decode().catch(() => {})));
+        // a hidden picture never loads, so nobody should wait for it
+        const seen = [...document.images].filter((i) => i.offsetParent);
+        await Promise.all(seen.map((i) => i.decode().catch(() => {})));
       });
       assert.ok(
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
@@ -40,7 +43,7 @@ for (const [name, url] of [
       );
       assert.equal(await page.$$eval('h1', (h) => h.length), 1);
       assert.equal(
-        await page.evaluate(() => [...document.images].filter((i) => !i.naturalWidth).length),
+        await page.evaluate(() => [...document.images].filter((i) => i.offsetParent && !i.naturalWidth).length),
         0,
         'a picture is missing',
       );

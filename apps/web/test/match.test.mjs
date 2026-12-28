@@ -94,7 +94,7 @@ test('walk, jump, shoot, pause, finish and play again on a computer', async () =
   await press(page, 'Picture: auto');
   await press(page, 'Picture: best');
   assert.deepEqual(await page.evaluate(() => [boomyard.picture.level, localStorage.getItem('boomyard.picture')]), [
-    3,
+    4,
     'fast',
   ]);
   await press(page, 'Picture: fast');
