@@ -1,6 +1,6 @@
 # Boomyard: architecture plan
 
-Status: steps 1 and 2 are done. The preview in `prototype/` already runs on the new core. The online game has not been started.
+Status: steps 1 to 3 are done. You can play against bots inside the website. The online game has not been started.
 
 ## 1. What we are building
 
@@ -101,14 +101,17 @@ Every message is checked before use. Impossible values and too many messages are
 ## 8. Folders
 
 ```text
-prototype       the playable game, until it moves into apps/web in step 3
-apps/web        website and game screen
-apps/server     live game server
-packages/core   movement, rockets, damage, drops
-docs            this plan and later decisions
+apps/web/app          pages: home, lobby, ranking and match
+apps/web/components   parts used by several pages
+apps/web/game         the game screen: camera, controls, fighters, effects, sound
+apps/server           live game server (step 4)
+packages/core         movement, rockets, damage, drops, bots
+docs                  this plan and later decisions
 ```
 
 ## 9. Steps
+
+Extra ideas for the game itself are in [03-game-ideas.md](03-game-ideas.md).
 
 Each step ends with something that works and is saved to GitHub.
 
@@ -116,7 +119,7 @@ Each step ends with something that works and is saved to GitHub.
 |---|---|---|
 | 1 | Game core, taken out of the preview (done) | Tests cover damage, drops, gun ammo and score, without any graphics |
 | 2 | Website (done) | Home, lobby and ranking work on phone and desktop |
-| 3 | Game in the website, against bots | It plays like the preview, inside the real website |
+| 3 | Game in the website, against bots (done) | It plays like the preview, inside the real website |
 | 4 | Live server and room codes | Two browsers move and fight in the same arena |
 | 5 | Smooth online play | It still feels good with 150 ms of added delay |
 | 6 | Quick match, bots in empty places, reconnecting | A page refresh does not end your match |
@@ -128,6 +131,7 @@ Each step ends with something that works and is saved to GitHub.
 - **Core:** automatic tests, with fixed random numbers so every run is the same.
 - **Server:** fake players join, fight, cheat, disconnect and return.
 - **Website:** a real browser opens every page and plays, on phone and desktop sizes.
+- **Phones:** the lobby works upright, and matches are played sideways with a thumb on each side.
 - All tests run on GitHub after every change.
 
 ## 11. Risks
@@ -135,7 +139,7 @@ Each step ends with something that works and is saved to GitHub.
 | Risk | What we do |
 |---|---|
 | Online movement is much harder than a turn-based game | Get two players walking first (step 4), then make it smooth (step 5) |
-| Weak laptops and phones | The preview already lowers its picture sharpness when it runs slowly. Test on real devices early. |
+| Weak laptops and phones | The game already lowers its picture quality when it runs slowly. Test on real devices early. |
 | Nobody online | Bots fill the empty places |
 | Hosting cost | A live server must stay awake. Compare prices before step 8. |
 

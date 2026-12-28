@@ -2,15 +2,25 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-const PAGES = [['/', 'Home'], ['/play', 'Play'], ['/ranking', 'Ranking']] as const;
+const PAGES = [
+  ['/', 'Home'],
+  ['/play', 'Play'],
+  ['/ranking', 'Ranking'],
+] as const;
 
 export function Nav() {
   const here = usePathname();
   return (
     <header className="nav">
-      <Link href="/" className="logo">Boomyard</Link>
+      <Link href="/" className="logo">
+        Boomyard
+      </Link>
       <nav aria-label="Main">
-        {PAGES.map(([href, name]) => <Link key={href} href={href} aria-current={here === href ? 'page' : undefined}>{name}</Link>)}
+        {PAGES.map(([href, name]) => (
+          <Link key={href} href={href} aria-current={here === href ? 'page' : undefined}>
+            {name}
+          </Link>
+        ))}
       </nav>
     </header>
   );

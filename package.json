@@ -9,18 +9,17 @@
   "scripts": {
     "test": "node --test \"packages/core/test/*.test.ts\"",
     "types": "tsc -p packages/core && npm run types -w @boomyard/web",
-    "preview": "cd prototype && node build.mjs",
-    "game": "cd prototype && node build.mjs && node copy-to-web.mjs",
-    "dev": "npm run game && npm run dev -w @boomyard/web",
-    "build": "npm run game && npm run build -w @boomyard/web",
+    "dev": "npm run dev -w @boomyard/web",
+    "build": "npm run build -w @boomyard/web",
     "start": "npm run start -w @boomyard/web",
-    "test:web": "node --test apps/web/test/pages.test.mjs"
+    "test:web": "node --test apps/web/test/*.test.mjs",
+    "media": "node apps/web/scripts/make-media.mjs",
+    "format": "prettier --write \"apps/web/{app,components,game,lib,scripts,test}/**/*.{ts,tsx,css,mjs}\""
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "esbuild": "^0.28.2",
+    "prettier": "^3.10.3",
     "puppeteer-core": "^26.3.0",
-    "three": "^0.188.0",
     "typescript": "^7.1.2"
   }
 }

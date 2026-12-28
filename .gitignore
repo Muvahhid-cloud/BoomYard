@@ -4,7 +4,3 @@ next-env.d.ts
 *.tsbuildinfo
 .env*
 *.log
-
-# built by "npm run game"
-prototype/dist
-apps/web/public/game
