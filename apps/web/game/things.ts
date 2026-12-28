@@ -1,6 +1,7 @@
 // Draws everything that is not a fighter or a block: rockets, falling guns, barrels and hearts.
-import { GUNS, type Drop, type Match, type Rocket } from '@boomyard/core';
+import { GUNS, type Drop, type GunId, type Match, type Rocket } from '@boomyard/core';
 import * as THREE from 'three';
+import { DropLight } from './drop-light';
 import type { Fx } from './fx';
 import { barrelModel, gunModel, heartModel, rocketModel } from './models';
 
@@ -10,7 +11,7 @@ export type DropView = {
   before: THREE.Vector3;
   gun: THREE.Group;
   parachute: THREE.Group;
-  light: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
+  light: DropLight;
 };
 const TRAIL_EVERY = 0.02; // seconds
 
@@ -50,6 +51,22 @@ export class Things {
     this.removeMissing(this.drops, match.drops);
   }
 
+  /**
+   * One of everything, for the first frames of a match. The graphics card prepares each material
+   * when it first sees it, and that would stop the game for a moment in the middle of a fight.
+   */
+  samples(): THREE.Group {
+    const group = new THREE.Group();
+    const pos = { x: 0, y: 0, z: 0 };
+    for (const gun of Object.keys(GUNS) as GunId[]) {
+      const drop = this.makeDrop({ id: -1, gun, pos, landed: false, life: 1 });
+      group.add(drop.model, drop.light.group, rocketModel(gun));
+    }
+    group.add(heartModel(), barrelModel());
+    group.traverse((part) => (part.frustumCulled = false));
+    return group;
+  }
+
   clear() {
     this.removeMissing(this.rockets, []);
     this.removeMissing(this.drops, []);
@@ -62,7 +79,10 @@ export class Things {
     for (const [id, view] of views) {
       if (ids.has(id)) continue;
       this.scene.remove(view.model);
-      if ('light' in view) this.scene.remove(view.light);
+      if ('light' in view) {
+        this.scene.remove(view.light.group);
+        view.light.dispose();
+      }
       views.delete(id);
     }
   }
@@ -109,8 +129,7 @@ export class Things {
     view.gun.position.y = d.landed ? Math.sin(now * 3.3) * 0.12 : 0;
     view.parachute.rotation.z = Math.sin(now * 2) * 0.12;
     const ground = Math.min(d.pos.y, match.arena.top(d.pos.x, d.pos.z));
-    view.light.position.set(d.pos.x, ground + 24, d.pos.z);
-    view.light.material.uniforms.strength.value = d.landed ? 0.55 : 0.95;
+    view.light.update(d.pos, ground, d.landed, dt);
   }
 
   private makeDrop(d: Drop): DropView {
@@ -134,21 +153,8 @@ export class Things {
     part(0.05, 2.1, 0.05, '#2a2230', -0.6, 1.4, 0.5);
     part(0.05, 2.1, 0.05, '#2a2230', 0.6, 1.4, -0.5);
 
-    const light = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.62, 0.62, 48, 4, 1, true),
-      new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        uniforms: { color: { value: new THREE.Color(color) }, strength: { value: 1 } },
-        vertexShader: `varying float height;
-          void main() { height = uv.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-        fragmentShader: `varying float height; uniform vec3 color; uniform float strength;
-          void main() { gl_FragColor = vec4(color * 1.2, strength * pow(1.0 - height, 1.8) * 0.7); }`,
-      }),
-    );
-    this.scene.add(model, light);
+    const light = new DropLight(color);
+    this.scene.add(model, light.group);
     return { model, before: new THREE.Vector3().copy(d.pos), gun, parachute, light };
   }
 }

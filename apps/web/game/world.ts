@@ -1,24 +1,75 @@
 // Everything around the arena: sky, sun, clouds, floating islands and a balloon.
 import * as THREE from 'three';
+import { BACKGROUND, blockTextures, VARIANTS } from './block-textures';
 import { Arena, MIDDLE, SIZE } from '@boomyard/core';
-/** x, y, z, size, colour */
-export type Cube = [number, number, number, number, string];
+/** x, y, z, size, colour, and the pixel picture on it if it has one */
+export type Cube = [number, number, number, number, string, number?];
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
-function blocks(list: Cube[], rough = 0.9) {
-  const m = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(1, 1, 1),
-      new THREE.MeshStandardMaterial({ roughness: rough }),
-      list.length,
-    ),
-    q = new THREE.Matrix4(),
-    c = new THREE.Color();
-  list.forEach(([x, y, z, s, k], i) => {
-    m.setMatrixAt(i, q.makeScale(s, s, s).setPosition(x, y, z));
-    m.setColorAt(i, c.set(k).multiplyScalar(rnd(0.9, 1.06)));
-  });
-  m.computeBoundingSphere();
-  return m;
+
+/** Puts the same pixel pictures on background cubes as on the arena */
+export function pixelMaterial(roughness: number, brightness = 1 / 0.7) {
+  const material = new THREE.MeshStandardMaterial({ roughness });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uBlocks = { value: blockTextures() };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aLayer; varying vec3 vPicture;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPicture = vec3(uv, aLayer);');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2DArray uBlocks; varying vec3 vPicture;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float layer = floor(vPicture.z + 0.5);
+        if (layer > 0.5) diffuseColor.rgb *= texture(uBlocks, vec3(vPicture.xy, layer)).rgb * ${brightness.toFixed(3)};`,
+      );
+  };
+  material.customProgramCacheKey = () => `pixels ${brightness}`;
+  return material;
 }
+const box = new THREE.BoxGeometry(1, 1, 1);
+function blocks(list: Cube[], rough = 0.9) {
+  const hasPictures = list[0][5] !== undefined;
+  const geometry = hasPictures ? box.clone() : box;
+  const material = hasPictures ? pixelMaterial(rough) : new THREE.MeshStandardMaterial({ roughness: rough });
+  const mesh = new THREE.InstancedMesh(geometry, material, list.length);
+  const matrix = new THREE.Matrix4();
+  const color = new THREE.Color();
+  list.forEach(([x, y, z, size, c], i) => {
+    mesh.setMatrixAt(i, matrix.makeScale(size, size, size).setPosition(x, y, z));
+    mesh.setColorAt(i, color.set(c).multiplyScalar(rnd(0.92, 1.06)));
+  });
+  if (hasPictures) {
+    const layers = Float32Array.from(
+      list,
+      ([, , , , , kind], i) => (kind ?? BACKGROUND.rock) * VARIANTS + (i % VARIANTS),
+    );
+    geometry.setAttribute('aLayer', new THREE.InstancedBufferAttribute(layers, 1));
+  }
+  mesh.computeBoundingSphere();
+  return mesh;
+}
+
+/** Water that falls from an island: bright pixels run down and fade away */
+const falling = { value: 0 };
+const water = new THREE.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  uniforms: { time: falling },
+  vertexShader:
+    'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `varying vec2 vUv; uniform float time;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5); }
+    void main() {
+      float column = floor(vUv.x * 14.0);
+      float drop = hash(vec2(column, floor(vUv.y * 34.0 + time * (9.0 + 4.0 * hash(vec2(column, 1.0))))));
+      vec3 c = mix(vec3(0.2, 0.62, 0.8), vec3(0.55, 0.88, 0.95), drop);
+      if (drop > 0.86) c = vec3(1.0);
+      float edge = step(hash(vec2(column, 7.0)) * 0.45, vUv.y);
+      gl_FragColor = vec4(c, 0.88 * smoothstep(0.0, 0.55, vUv.y) * edge);
+      #include <colorspace_fragment>
+    }`,
+});
 export function buildWorld(scene: THREE.Scene) {
   scene.fog = new THREE.Fog('#ffb765', 70, 260);
   scene.add(new THREE.HemisphereLight('#c9d4ff', '#e58f78', 1.35));
@@ -129,6 +180,7 @@ export function buildWorld(scene: THREE.Scene) {
               : y < 4
                 ? '#b0623f'
                 : ['#6a3f52', '#7d4c58', '#8a5a5e', '#5b3549'][(x * 3 + z * 5 + y * 7) % 4],
+            y < 2 ? BACKGROUND.grass : BACKGROUND.rock,
           ]);
       }
   const rm = blocks(rock);
@@ -164,22 +216,44 @@ export function buildWorld(scene: THREE.Scene) {
           const lim = R * (1 - y / (R * 1.2)) ** 0.7,
             r = Math.hypot(x, z);
           if (r < lim && (y === 0 || r > lim - 1.8))
-            l.push([x * s, -y * s, z * s, s, y === 0 ? '#7ccc3c' : y === 1 ? '#a8593a' : '#6b3f4a']);
+            l.push([
+              x * s,
+              -y * s,
+              z * s,
+              s,
+              y === 0 ? '#7ccc3c' : y === 1 ? '#b0623f' : '#7a4a56',
+              y === 0 ? BACKGROUND.grass : BACKGROUND.rock,
+            ]);
         }
     for (let t = 0; t < 3; t++) {
       const x = Math.round(rnd(-R / 2, R / 2)) * s,
         z = Math.round(rnd(-R / 2, R / 2)) * s,
         h = 3 + ((Math.random() * 3) | 0),
         k = ['#2c9a5b', '#ff7a3c', '#ff5f8f'][(i + t) % 3];
-      for (let y = 1; y <= h; y++) l.push([x, y * s, z, s * 0.7, '#6d4433']);
-      for (let X = -1; X < 2; X++)
-        for (let Z = -1; Z < 2; Z++)
-          for (let Y = 0; Y < 3; Y++)
-            if (Math.abs(X) + Math.abs(Z) + (Y === 2 ? 1 : 0) < 3) l.push([x + X * s, (h + Y) * s, z + Z * s, s, k]);
+      const thin = s * 0.62;
+      for (let y = 0; y * thin < h * s; y++)
+        l.push([x, s * 0.5 + (y + 0.5) * thin, z, thin, '#8a5a40', BACKGROUND.bark]);
+      // a round crown of smaller cubes, with a few missing at the outside
+      const leaf = s * 0.72;
+      for (let X = -3; X <= 3; X++)
+        for (let Z = -3; Z <= 3; Z++)
+          for (let Y = -2; Y <= 3; Y++) {
+            const far = Math.hypot(X, Z, Y * 1.15);
+            if (far < 2.4 || (far < 3.1 && Math.random() < 0.6))
+              l.push([x + X * leaf, (h + 1.2) * s + Y * leaf, z + Z * leaf, leaf, k, BACKGROUND.leaves]);
+          }
     }
     const m = blocks(l),
       g = new THREE.Group();
     g.add(m);
+    if (i % 2 === 0) {
+      const fall = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 24), water);
+      // on the side that faces the arena
+      const edge = (Math.floor(R) + 0.35) * s;
+      fall.position.set(-Math.cos(a) * edge, -11.6, -Math.sin(a) * edge);
+      fall.rotation.y = -a - Math.PI / 2;
+      g.add(fall);
+    }
     g.position.set(MIDDLE + Math.cos(a) * d, rnd(-16, 12), MIDDLE + Math.sin(a) * d);
     g.userData.y = g.position.y;
     scene.add(g);
@@ -211,6 +285,7 @@ export function buildWorld(scene: THREE.Scene) {
   balloon.scale.setScalar(1.5);
   scene.add(balloon);
   const update = (t: number, dt: number) => {
+    falling.value += dt;
     clouds.rotation.y += dt * 0.006;
     isles.forEach((g, i) => (g.position.y = g.userData.y + Math.sin(t * 0.4 + i) * 0.8));
     const a = t * 0.03 + 1;

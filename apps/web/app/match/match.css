@@ -100,55 +100,226 @@
     box-shadow: 0 0 0 4px var(--ink);
   }
 
+  /* A dark plate with a coloured line around it and stepped pixel corners */
+  .plate {
+    --step: 4px;
+    --notch: polygon(
+      0 calc(var(--step) * 2),
+      var(--step) calc(var(--step) * 2),
+      var(--step) var(--step),
+      calc(var(--step) * 2) var(--step),
+      calc(var(--step) * 2) 0,
+      calc(100% - var(--step) * 2) 0,
+      calc(100% - var(--step) * 2) var(--step),
+      calc(100% - var(--step)) var(--step),
+      calc(100% - var(--step)) calc(var(--step) * 2),
+      100% calc(var(--step) * 2),
+      100% calc(100% - var(--step) * 2),
+      calc(100% - var(--step)) calc(100% - var(--step) * 2),
+      calc(100% - var(--step)) calc(100% - var(--step)),
+      calc(100% - var(--step) * 2) calc(100% - var(--step)),
+      calc(100% - var(--step) * 2) 100%,
+      calc(var(--step) * 2) 100%,
+      calc(var(--step) * 2) calc(100% - var(--step)),
+      var(--step) calc(100% - var(--step)),
+      var(--step) calc(100% - var(--step) * 2),
+      0 calc(100% - var(--step) * 2)
+    );
+    isolation: isolate;
+    background: var(--line, var(--c));
+    clip-path: var(--notch);
+  }
+  .plate::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 3px;
+    background: linear-gradient(#ffffff1c 0 4px, transparent 4px), var(--fill, #211a2c);
+    clip-path: var(--notch);
+  }
+  .plate b {
+    font-weight: 400;
+  }
+  .plate img {
+    image-rendering: pixelated;
+  }
+
   .scores {
     position: absolute;
     left: var(--edge);
     top: 16px;
-    width: 170px;
+    width: 206px;
     font-size: 24px;
     line-height: 1;
+    display: grid;
+    gap: 4px;
   }
-  .scores div {
+  .scores .plate {
+    --line: #0d0a12;
+    position: relative;
     display: flex;
-    justify-content: space-between;
-    padding: 5px 9px;
-    background: var(--dark);
-    border-left: 8px solid var(--c);
+    align-items: center;
+    gap: 8px;
+    height: 38px;
+    padding: 0 14px 0 0;
   }
-  .scores b,
-  .feed b {
-    font-weight: 400;
+  .scores .plate::before {
+    background: linear-gradient(90deg, var(--c) 0 44px, transparent 44px), #211a2c;
+  }
+  .scores img {
+    width: 48px;
+    height: 48px;
+    margin: 8px 0 0 -2px;
+  }
+  .scores b {
+    margin-left: auto;
+    font: 16px/1 var(--title);
+    padding-top: 3px;
   }
   .scores .me {
-    background: var(--cream);
-    color: var(--ink);
+    --line: var(--cream);
+    width: calc(100% + 16px);
+    color: var(--sun);
   }
+
   .clock {
+    --c: var(--sun);
     position: absolute;
     top: 16px;
     left: 50%;
     transform: translateX(-50%);
     font: 26px/1 var(--title);
-    background: var(--ink);
-    padding: 12px 14px 9px;
+    padding: 17px 22px 13px;
   }
   .clock.late {
-    background: var(--hot);
-    color: var(--ink);
+    --fill: var(--hot);
+    --line: var(--cream);
+    animation: clock-late 1s steps(2) infinite;
   }
+
   .feed {
     position: absolute;
     right: var(--edge);
     top: 16px;
     font-size: 24px;
+    line-height: 1;
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 4px;
+    gap: 6px;
   }
-  .feed div {
-    background: var(--dark);
-    padding: 3px 10px;
+  .feed .plate {
+    --line: #0d0a12;
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 42px;
+    padding: 0 16px 0 8px;
+    animation: feed-in 0.22s steps(5);
+  }
+  .feed .mine {
+    --line: var(--sun);
+  }
+  .feed img {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  /* A small scene: the rocket flies over, hits, and the loser burns or falls */
+  .feed .plate {
+    --hit: 0.62s;
+    --pixel: 2px;
+    animation:
+      feed-in 0.22s steps(5),
+      feed-out 0.3s 4.7s steps(4) forwards;
+  }
+  .feed .plate:not(:has(.rocket)) {
+    --hit: 0.25s;
+  }
+  .feed .shooter,
+  .feed .victim {
+    position: relative;
+    flex: none;
+    width: 48px;
+    height: 48px;
+    margin-top: 6px;
+  }
+  .feed .scene {
+    position: relative;
+    flex: none;
+    width: calc(var(--pixel) * 30);
+    height: 100%;
+  }
+  .feed i {
+    position: absolute;
+    image-rendering: pixelated;
+    background-repeat: no-repeat;
+  }
+  .feed .fire {
+    left: calc(50% - var(--pixel) * 7);
+    bottom: 4px;
+    width: calc(var(--pixel) * 14);
+    height: calc(var(--pixel) * 16);
+    background-image: var(--fire);
+    background-size: 800% 100%;
+    transform-origin: bottom;
+    animation:
+      kill-frames 0.64s steps(8) infinite,
+      kill-light 0.25s var(--hit) steps(4) backwards;
+  }
+  .feed .victim .fire {
+    left: calc(50% - var(--pixel) * 9);
+    bottom: 5px;
+    width: calc(var(--pixel) * 18);
+    height: calc(var(--pixel) * 11);
+    animation-delay: -0.3s, calc(var(--hit) + 0.1s);
+  }
+  .feed .rocket {
+    left: 0;
+    top: calc(50% - var(--pixel) * 2.5);
+    width: calc(var(--pixel) * 14);
+    height: calc(var(--pixel) * 5);
+    background-image: var(--rocket);
+    background-size: 200% 100%;
+    opacity: 0;
+    animation:
+      kill-flame 0.12s steps(2) infinite,
+      kill-fly 0.42s 0.2s cubic-bezier(0.5, 0, 0.9, 0.6);
+  }
+  .feed .blast {
+    left: calc(50% - var(--pixel) * 15);
+    top: calc(50% - var(--pixel) * 16);
+    width: calc(var(--pixel) * 30);
+    height: calc(var(--pixel) * 30);
+    background-image: var(--blast);
+    background-size: 800% 100%;
+    opacity: 0;
+    animation:
+      kill-frames 0.56s var(--hit) steps(8),
+      kill-show 0.56s var(--hit);
+  }
+  .feed .boom .shooter {
+    animation: kill-kick 0.24s 0.16s steps(4);
+  }
+  .feed .boom .victim {
+    animation: kill-shake 0.4s var(--hit) steps(1);
+  }
+  .feed .boom .victim img {
+    filter: brightness(0.5) saturate(0.6);
+    animation: kill-burn 0.3s var(--hit) steps(3) backwards;
+  }
+  .feed .arrow {
+    left: calc(50% - 11px);
+    top: calc(50% - 12px);
+    width: 22px;
+    height: 24px;
+    background: #6fd6ff;
+    clip-path: polygon(34% 0, 66% 0, 66% 50%, 100% 50%, 50% 100%, 0 50%, 34% 50%);
+    animation: kill-arrow 0.5s steps(4) infinite alternate;
+  }
+  .feed .fell .victim img {
+    animation: kill-fall 1.5s 0.25s steps(14) infinite;
   }
 
   .message {
@@ -201,9 +372,30 @@
   }
   .bar {
     position: relative;
-    height: 30px;
+    height: 32px;
     background: var(--ink);
     border: 5px solid var(--ink);
+    clip-path: polygon(
+      0 6px,
+      6px 6px,
+      6px 0,
+      calc(100% - 6px) 0,
+      calc(100% - 6px) 6px,
+      100% 6px,
+      100% calc(100% - 6px),
+      calc(100% - 6px) calc(100% - 6px),
+      calc(100% - 6px) 100%,
+      6px 100%,
+      6px calc(100% - 6px),
+      0 calc(100% - 6px)
+    );
+  }
+  /* ten parts, so you can count your health */
+  .bar:not(.small)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 3px), var(--ink) calc(10% - 3px) 10%);
   }
   .bar i {
     position: absolute;
@@ -211,14 +403,20 @@
     top: 0;
     height: 100%;
     background: var(--hot);
-    box-shadow: inset 0 -6px 0 #c23b22;
+    box-shadow:
+      inset 0 -6px 0 #c23b22,
+      inset 0 5px 0 #ff8a62;
   }
   .bar i:first-child:not(:only-child) {
     background: var(--cream);
     box-shadow: none;
     transition: width 0.5s 0.25s;
   }
+  .tag img {
+    scale: 1.55;
+  }
   .bar.small {
+    clip-path: none;
     height: 13px;
     border-width: 4px;
     width: 60%;
@@ -252,12 +450,66 @@
     position: absolute;
     left: 0;
     top: 0;
-    background: var(--c);
-    color: var(--ink);
-    font-size: 22px;
+    display: grid;
+    justify-items: center;
+  }
+  .tag .plate {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 14px 0 10px;
+    font-size: 23px;
     line-height: 1;
-    padding: 4px 8px;
     white-space: nowrap;
+  }
+  .tag img {
+    width: 46px;
+    height: auto;
+  }
+  .tag b {
+    color: var(--c);
+  }
+  .tag span {
+    color: var(--cream);
+    font-size: 20px;
+    opacity: 0.85;
+  }
+  .tag i {
+    width: 16px;
+    height: 10px;
+    margin-top: 2px;
+    background: var(--c);
+    clip-path: polygon(
+      0 0,
+      100% 0,
+      100% 30%,
+      75% 30%,
+      75% 65%,
+      60% 65%,
+      60% 100%,
+      40% 100%,
+      40% 65%,
+      25% 65%,
+      25% 30%,
+      0 30%
+    );
+    animation: tag-point 0.8s steps(3) infinite alternate;
+  }
+  .tag.far {
+    opacity: 0.82;
+  }
+  .tag.far b {
+    display: none;
+  }
+  .tag.far .plate {
+    height: 32px;
+    padding: 0 10px 0 8px;
+    gap: 6px;
+  }
+  .tag.far img {
+    width: 36px;
   }
   .number {
     position: absolute;
@@ -373,6 +625,118 @@
     background: var(--cream);
   }
 }
+@keyframes feed-in {
+  0% {
+    translate: 60px 0;
+    opacity: 0;
+  }
+}
+@keyframes feed-out {
+  100% {
+    translate: 40px 0;
+    opacity: 0;
+  }
+}
+@keyframes kill-frames {
+  100% {
+    background-position-x: 114.2857%;
+  }
+}
+@keyframes kill-flame {
+  100% {
+    background-position-x: 200%;
+  }
+}
+@keyframes kill-light {
+  0% {
+    transform: scaleY(0);
+  }
+}
+@keyframes kill-show {
+  0%,
+  99% {
+    opacity: 1;
+  }
+}
+@keyframes kill-fly {
+  0% {
+    translate: calc(var(--pixel) * -1) 0;
+    opacity: 1;
+  }
+  100% {
+    translate: calc(var(--pixel) * 24) 0;
+    opacity: 1;
+  }
+}
+@keyframes kill-kick {
+  40% {
+    translate: -5px 0;
+    rotate: -8deg;
+  }
+}
+@keyframes kill-shake {
+  0% {
+    translate: 6px -3px;
+  }
+  20% {
+    translate: -4px 2px;
+  }
+  40% {
+    translate: 4px 1px;
+  }
+  60% {
+    translate: -2px -2px;
+  }
+  80% {
+    translate: 1px 1px;
+  }
+}
+@keyframes kill-burn {
+  0% {
+    filter: none;
+  }
+  1% {
+    filter: brightness(1.7);
+  }
+}
+@keyframes kill-arrow {
+  0% {
+    translate: 0 -4px;
+  }
+  100% {
+    translate: 0 4px;
+  }
+}
+@keyframes kill-fall {
+  0%,
+  15% {
+    translate: 0 0;
+    rotate: 0deg;
+  }
+  60% {
+    translate: 0 54px;
+    rotate: 100deg;
+  }
+  61% {
+    translate: 0 -54px;
+    rotate: 0deg;
+  }
+  85%,
+  100% {
+    translate: 0 0;
+    rotate: 0deg;
+  }
+}
+@keyframes tag-point {
+  100% {
+    translate: 0 4px;
+  }
+}
+@keyframes clock-late {
+  50% {
+    scale: 1.08;
+  }
+}
 @keyframes aim-hit {
   0% {
     background: var(--hot);
@@ -410,15 +774,65 @@
     .pad {
       display: block;
     }
+    .plate {
+      --step: 3px;
+    }
     .scores {
       left: var(--left);
-      top: 12px;
-      width: 132px;
-      font-size: 19px;
+      top: 10px;
+      width: 138px;
+      font-size: 18px;
+      gap: 2px;
     }
-    .scores div {
-      padding: 3px 7px;
-      border-left-width: 6px;
+    .scores .plate {
+      height: 26px;
+      gap: 5px;
+      padding-right: 9px;
+    }
+    .scores .plate::before {
+      inset: 2px;
+      background: linear-gradient(90deg, var(--c) 0 28px, transparent 28px), #211a2c;
+    }
+    .scores .me {
+      width: calc(100% + 8px);
+    }
+    .scores img {
+      width: 32px;
+      height: 32px;
+      margin: 5px 0 0 -1px;
+    }
+    .scores b {
+      font-size: 12px;
+    }
+    .feed .plate {
+      height: 30px;
+      gap: 4px;
+      padding-right: 10px;
+    }
+    .feed .plate {
+      --pixel: 1.4px;
+      gap: 3px;
+    }
+    .feed .shooter,
+    .feed .victim {
+      width: 32px;
+      height: 32px;
+      margin-top: 4px;
+    }
+    .feed .arrow {
+      scale: 0.7;
+    }
+    .tag .plate {
+      height: 32px;
+      font-size: 18px;
+      gap: 6px;
+      padding: 0 10px 0 8px;
+    }
+    .tag span {
+      font-size: 16px;
+    }
+    .tag img {
+      width: 36px;
     }
     .clock {
       top: 12px;
@@ -447,7 +861,7 @@
       top: 18%;
     }
     .message span {
-      font-size: clamp(18px, 5.6vmin, 40px);
+      font-size: clamp(17px, 4.8vmin, 40px);
     }
     .message small {
       font-size: clamp(22px, 5.6vmin, 34px);
@@ -469,10 +883,6 @@
     .bar.small {
       height: 11px;
       border-width: 3px;
-    }
-    .tag {
-      font-size: 18px;
-      padding: 3px 6px;
     }
 
     .stick {

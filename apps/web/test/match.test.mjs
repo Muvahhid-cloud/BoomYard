@@ -154,6 +154,43 @@ test('walk, turn and shoot with thumbs on a phone', async () => {
   await close();
 });
 
+test('a knockout message plays its scene and then leaves', async () => {
+  const { page, errors, close } = await visit('/match?fighter=moss');
+  await page.waitForFunction(() => window.boomyard?.match.timeLeft < 179.8);
+  const scenes = await page.evaluate(() => {
+    const { hud } = window.boomyard;
+    const name = (id) => id.toUpperCase();
+    const seen = (e) => {
+      hud.reset();
+      hud.knockout(e, name);
+      const line = document.querySelector('.feed .plate');
+      const has = (part) => !!line.querySelector(part);
+      return {
+        rocket: has('.rocket'),
+        fire: has('.victim .fire'),
+        arrow: has('.arrow'),
+        faces: line.querySelectorAll('img').length,
+      };
+    };
+    return [
+      seen({ by: 'moss', target: 'tank', fell: false }),
+      seen({ by: 'moss', target: 'tank', fell: true }),
+      seen({ by: null, target: 'tank', fell: false }),
+    ];
+  });
+  assert.deepEqual(scenes, [
+    { rocket: true, fire: true, arrow: false, faces: 2 },
+    { rocket: false, fire: false, arrow: true, faces: 2 },
+    { rocket: false, fire: true, arrow: false, faces: 1 },
+  ]);
+  await page.evaluate(() => {
+    document.querySelector('.feed .plate').id = 'watched';
+  });
+  await page.waitForFunction(() => !document.querySelector('#watched'), { timeout: 8000 });
+  assert.deepEqual(errors, []);
+  await close();
+});
+
 test('a broken match link still starts a match', async () => {
   const { page, errors, close } = await visit('/match?fighter=__proto__&skin=-5&bots=constructor');
   await page.waitForFunction(() => window.boomyard);

@@ -2,6 +2,7 @@
 import type { Fighter, GunId, Vec3 } from '@boomyard/core';
 import * as THREE from 'three';
 import { gunModel, roundBox } from './models';
+import { joinBoxes, paintMaterial, SURFACE } from './merge';
 import type { Look } from './skins';
 
 /** What the view needs to know about a fighter */
@@ -78,6 +79,8 @@ export class FighterView {
   private wings: { g: THREE.Group; q: number }[] = [];
   private wingSpeed = 5;
   private siren?: THREE.Mesh;
+  private eyes!: THREE.Group;
+  private blinkOffset = Math.random() * 10;
   private prop?: THREE.Mesh;
   private tagC: CanvasRenderingContext2D;
 
@@ -105,6 +108,7 @@ export class FighterView {
       metal: M('#b9b0a6', 0, true),
       glow: M(skin.glow, 1.5),
       jet: M('#ff8a1f', 2),
+      /** The bright spot in an eye */ spark: M('#ffffff', 1.2),
       gold: M('#ffc928', 0, true),
       cloth: M(skin.cloth ?? skin.trim),
       pink: M('#ff6fae'),
@@ -112,7 +116,15 @@ export class FighterView {
       red: M('#e23b2e'),
       ice: M('#c9f4ff', 0.35),
     };
-    this.m.cloth.side = THREE.DoubleSide;
+    this.m.glass = M('#120f1c');
+    this.m.glass.roughness = 0.1;
+    this.m.dark.userData.surface = this.m.cloth.userData.surface = SURFACE.fabric;
+    this.m.glass.userData.surface = SURFACE.glass;
+    this.m.dark.roughness = this.m.cloth.roughness = 0.75;
+    const painted = new Set(
+      ['body', 'dark', 'trim', 'metal', 'gold', 'pink', 'white', 'red', 'cloth', 'glass'].map((name) => this.m[name]),
+    );
+    this.m.paint = paintMaterial(addRimLight);
     this.mats = Object.values(this.m).map((m) => ({ m, e: m.emissive.clone(), i: m.emissiveIntensity }));
     type At = [x: number, y: number, z: number, rx?: number, ry?: number, rz?: number];
     const put = (p: THREE.Object3D, geo: THREE.BufferGeometry, m: string, ...[x, y, z, rx = 0, ry = 0, rz = 0]: At) => {
@@ -143,7 +155,14 @@ export class FighterView {
     base.add(this.hips);
     box(this.hips, 0.54, 0.2, 0.38, 'dark', 0, 0.02, 0);
     box(this.hips, 0.6, 0.1, 0.44, 'trim', 0, 0.1, 0);
-    box(this.hips, 0.16, 0.13, 0.06, 'glow', 0, 0.1, -0.22);
+    box(this.hips, 0.2, 0.16, 0.05, 'metal', 0, 0.1, -0.215);
+    box(this.hips, 0.12, 0.09, 0.06, 'glow', 0, 0.1, -0.23);
+    both((q) => {
+      // pouches on the belt
+      box(this.hips, 0.14, 0.15, 0.1, 'dark', q * 0.21, 0.05, -0.24);
+      box(this.hips, 0.15, 0.05, 0.11, 'trim', q * 0.21, 0.12, -0.24);
+      box(this.hips, 0.08, 0.18, 0.2, 'dark', q * 0.32, 0.03, 0.04);
+    });
     this.legs = [-0.18, 0.18].map((x) => {
       const thigh = G(),
         shin = G(),
@@ -154,11 +173,18 @@ export class FighterView {
       shin.position.y = -0.34;
       thigh.add(shin);
       box(shin, 0.24, 0.32, 0.26, 'body', 0, -0.13, 0);
-      box(shin, 0.2, 0.15, 0.09, 'trim', 0, 0, -0.14);
+      box(thigh, 0.27, 0.05, 0.29, 'metal', 0, -0.23, 0);
+      box(shin, 0.21, 0.17, 0.1, 'trim', 0, 0, -0.14);
+      box(shin, 0.07, 0.07, 0.04, 'metal', 0, 0, -0.195);
+      box(shin, 0.12, 0.14, 0.05, 'dark', 0, -0.17, -0.13);
+      box(shin, 0.12, 0.2, 0.06, 'trim', 0, -0.12, 0.13);
       foot.position.y = -0.28;
       shin.add(foot);
       box(foot, 0.3, 0.17, 0.46, 'trim', 0, -0.01, -0.08);
-      box(foot, 0.32, 0.07, 0.5, 'dark', 0, -0.075, -0.08);
+      box(foot, 0.33, 0.07, 0.52, 'dark', 0, -0.075, -0.08);
+      box(foot, 0.25, 0.13, 0.15, 'body', 0, 0.02, -0.26);
+      box(foot, 0.2, 0.1, 0.07, 'metal', 0, 0, 0.17);
+      box(foot, 0.24, 0.05, 0.05, 'dark', 0, 0.075, -0.13);
       this.hips.add(thigh);
       return { thigh, shin, foot };
     });
@@ -168,9 +194,19 @@ export class FighterView {
     base.add(c);
     box(c, 0.6, 0.26, 0.38, 'dark', 0, 0.12, 0);
     box(c, 0.76, 0.42, 0.46, 'body', 0, 0.4, 0);
-    box(c, 0.5, 0.26, 0.08, 'trim', 0, 0.42, -0.23);
-    box(c, 0.13, 0.13, 0.06, 'glow', 0, 0.42, -0.28);
+    // chest plates, straps, collar and the light in the middle
+    both((q) => {
+      box(c, 0.25, 0.19, 0.08, 'trim', q * 0.14, 0.48, -0.23);
+      box(c, 0.08, 0.45, 0.49, 'dark', q * 0.3, 0.4, 0);
+      box(c, 0.1, 0.07, 0.04, 'metal', q * 0.3, 0.44, -0.25);
+      for (const y of [0.3, 0.38]) box(c, 0.03, 0.05, 0.22, 'metal', q * 0.385, y, 0);
+    });
+    box(c, 0.36, 0.07, 0.07, 'trim', 0, 0.34, -0.225);
+    box(c, 0.3, 0.07, 0.06, 'trim', 0, 0.26, -0.22);
+    box(c, 0.21, 0.21, 0.06, 'metal', 0, 0.45, -0.265);
+    box(c, 0.13, 0.13, 0.06, 'glow', 0, 0.45, -0.285);
     box(c, 0.36, 0.1, 0.34, 'dark', 0, 0.62, 0);
+    box(c, 0.48, 0.07, 0.42, 'trim', 0, 0.61, 0);
     if (skin.stripes) {
       box(c, 0.79, 0.09, 0.49, 'dark', 0, 0.28, 0);
       box(c, 0.79, 0.09, 0.49, 'dark', 0, 0.48, 0);
@@ -179,6 +215,9 @@ export class FighterView {
     box(c, 0.2, 0.09, 0.05, 'glow', 0, 0.5, 0.42);
     this.jets = [-0.15, 0.15].map((x) => {
       box(c, 0.18, 0.4, 0.18, skin.back === 'tanks' ? 'trim' : 'metal', x, 0.34, 0.45);
+      box(c, 0.21, 0.06, 0.21, 'dark', x, 0.44, 0.45);
+      box(c, 0.21, 0.06, 0.21, 'dark', x, 0.18, 0.45);
+      box(c, 0.1, 0.08, 0.1, 'dark', x, 0.57, 0.42);
       return box(c, 0.12, 0.1, 0.12, 'jet', x, 0.09, 0.45);
     });
     if (skin.back === 'cape') {
@@ -236,20 +275,42 @@ export class FighterView {
     c.add(H);
     box(H, 0.64, 0.52, 0.58, 'body', 0, 0.28, 0);
     box(H, 0.5, 0.14, 0.5, 'dark', 0, 0.05, -0.02);
-    box(H, 0.58, 0.28, 0.1, 'dark', 0, 0.3, -0.27);
+    box(H, 0.6, 0.32, 0.06, 'dark', 0, 0.3, -0.265);
+    box(H, 0.54, 0.26, 0.1, 'glass', 0, 0.3, -0.27);
+    box(H, 0.62, 0.07, 0.12, 'body', 0, 0.475, -0.28);
+    // skins with a mouth, teeth or a beard keep their own chin
+    if (!['shark', 'kabuto', 'horns', 'bat', 'chef', 'robot'].includes(skin.hat)) {
+      box(H, 0.36, 0.11, 0.1, 'body', 0, 0.1, -0.27);
+      for (const y of [0.08, 0.12]) box(H, 0.2, 0.02, 0.03, 'dark', 0, y, -0.315);
+    }
+    // the eyes are a group of their own, so they can blink
+    const E = (this.eyes = G());
+    E.position.set(0, 0.3, -0.32);
+    H.add(E);
     both((q) => {
-      box(H, 0.09, 0.22, 0.24, 'trim', q * 0.34, 0.28, 0);
+      box(H, 0.09, 0.24, 0.26, 'trim', q * 0.34, 0.28, 0);
+      box(H, 0.06, 0.13, 0.14, 'metal', q * 0.375, 0.28, 0);
     });
     if (skin.stripes) box(H, 0.67, 0.08, 0.61, 'dark', 0, 0.5, 0);
-    if (skin.face === 'eyes') both((q) => box(H, 0.15, 0.17, 0.06, 'glow', q * 0.13, 0.3, -0.32));
+    if (skin.face === 'eyes')
+      both((q) => {
+        box(E, 0.14, 0.18, 0.05, 'glow', q * 0.13, 0, 0);
+        box(E, 0.05, 0.06, 0.03, 'spark', q * 0.13 - 0.03, 0.045, -0.02);
+      });
     if (skin.face === 'angry')
       both((q) => {
-        box(H, 0.19, 0.1, 0.06, 'glow', q * 0.14, 0.31, -0.32, 0, 0, q * 0.38);
+        box(E, 0.2, 0.09, 0.05, 'glow', q * 0.14, 0.01, 0, 0, 0, q * 0.38);
+        box(E, 0.06, 0.04, 0.03, 'spark', q * 0.1, -0.005, -0.02, 0, 0, q * 0.38);
       });
-    if (skin.face === 'slit') box(H, 0.48, 0.08, 0.06, 'glow', 0, 0.32, -0.32);
+    if (skin.face === 'slit') {
+      box(E, 0.46, 0.07, 0.05, 'glow', 0, 0.02, 0);
+      box(E, 0.16, 0.035, 0.03, 'spark', 0, 0.02, -0.02);
+    }
     if (skin.face === 'mono') {
       box(H, 0.24, 0.24, 0.06, 'trim', 0, 0.3, -0.32);
-      box(H, 0.16, 0.16, 0.06, 'glow', 0, 0.3, -0.35);
+      box(H, 0.19, 0.19, 0.06, 'dark', 0, 0.3, -0.335);
+      box(E, 0.14, 0.14, 0.05, 'glow', 0, 0, -0.035);
+      box(E, 0.05, 0.05, 0.03, 'spark', -0.03, 0.03, -0.055);
     }
     if (skin.face === 'glass') {
       this.m.glow.emissiveIntensity = 0.45;
@@ -477,7 +538,17 @@ export class FighterView {
       up.add(low);
       box(low, 0.21, 0.26, 0.23, 'body', 0, -0.09, 0);
       box(low, 0.23, 0.06, 0.25, 'trim', 0, -0.19, 0);
-      box(low, 0.2, 0.18, 0.22, 'dark', 0, -0.28, 0);
+      box(low, 0.16, 0.1, 0.18, 'metal', 0, 0.05, 0);
+      if (s < 0) {
+        // a small screen on the left arm
+        box(low, 0.05, 0.14, 0.15, 'metal', s * 0.1, -0.08, 0);
+        box(low, 0.05, 0.09, 0.1, 'glow', s * 0.115, -0.08, 0);
+      }
+      // a hand with three fingers and a thumb
+      box(low, 0.19, 0.11, 0.21, 'dark', 0, -0.26, 0);
+      for (const z of [-0.07, 0, 0.07]) box(low, 0.1, 0.12, 0.062, 'dark', s * 0.04, -0.35, z);
+      box(low, 0.07, 0.1, 0.07, 'dark', s * -0.07, -0.32, -0.08);
+      box(low, 0.13, 0.04, 0.17, 'trim', s * 0.04, -0.275, 0);
       this.chest.add(up);
       return { up, low };
     });
@@ -496,8 +567,16 @@ export class FighterView {
       this.root.add(this.tag);
       this.tagC = c.getContext('2d')!;
     }
+    // far fewer things to draw: every arm, leg and hat becomes one or two shapes
+    const moving = new Set<THREE.Object3D>([...this.jets, this.siren, this.prop].filter((part) => part !== undefined));
+    const groups: THREE.Object3D[] = [];
+    this.root.traverse((part) => part instanceof THREE.Group && groups.push(part));
+    for (const group of groups)
+      this.shapes.push(...joinBoxes(group, this.m.paint, (material) => painted.has(material), moving));
   }
+  private shapes: THREE.BufferGeometry[] = [];
   dispose() {
+    this.shapes.forEach((shape) => shape.dispose());
     this.scene.remove(this.root);
     this.mats.forEach((q) => q.m.dispose());
     this.tag.material.map?.dispose();
@@ -655,6 +734,8 @@ export class FighterView {
     this.head.rotation.x = -this.chest.rotation.x * 0.8 + f.pitch * 0.5;
     this.head.rotation.y = -this.chest.rotation.y;
     this.head.rotation.z = -this.lean * 0.6;
+    const blinking = (performance.now() / 1000 + this.blinkOffset) % 3.6 < 0.13;
+    this.eyes.scale.y = blinking ? 0.12 : this.cheer ? 0.5 : 1;
     if (this.prop) this.prop.rotation.y += dt * (6 + speed * 2 + (air ? 14 : 0));
     // arms: carry the launcher low while running, raise it to shoot
     this.ready = Math.max(0, this.ready - dt);

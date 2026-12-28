@@ -52,6 +52,13 @@ const FINISH = {
     }`,
 };
 
+/** The glow is soft anyway, so half the size looks the same and costs much less */
+class Glow extends UnrealBloomPass {
+  override setSize(width: number, height: number) {
+    super.setSize(Math.round(width / 2), Math.round(height / 2));
+  }
+}
+
 export class Picture {
   readonly renderer: THREE.WebGLRenderer;
   /** 0 is the best quality */
@@ -89,7 +96,7 @@ export class Picture {
     this.corners = new CornerShade(camera);
     this.composer.addPass(new RenderPass(scene, camera));
     this.composer.addPass(this.corners);
-    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(4, 4), 0.2, 0.5, 1.35));
+    this.composer.addPass(new Glow(new THREE.Vector2(4, 4), 0.2, 0.5, 1.35));
     this.composer.addPass(new OutputPass());
     this.composer.addPass(new ShaderPass(FINISH));
     this.resize();
@@ -139,11 +146,40 @@ export class Picture {
       this.level++;
       this.resize();
     }
+    this.draw();
+  }
+
+  private draw() {
     if (LEVELS[this.level].effects) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
   }
 
+  /** Draws the scene until the graphics card has prepared every material. Calls back when it can run smoothly. */
+  prepare(done: () => void) {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    let rounds = 0;
+    const draw = () => {
+      if (this.stopped) return;
+      this.draw();
+      const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)!;
+      gl.flush();
+      const look = () => {
+        if (this.stopped) return;
+        const waiting = !gl.isContextLost() && gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED;
+        if (waiting) return void setTimeout(look, 10);
+        gl.deleteSync(fence);
+        // the second time shows that nothing is left to prepare
+        if (++rounds < 3) draw();
+        else done();
+      };
+      setTimeout(look, 10);
+    };
+    draw();
+  }
+
+  private stopped = false;
   dispose() {
+    this.stopped = true;
     this.composer.passes.forEach((pass) => pass.dispose());
     this.composer.dispose();
     this.renderer.dispose();

@@ -2,6 +2,7 @@
 import {
   FIGHTERS,
   GUNS,
+  MIDDLE,
   Match,
   RULES,
   TICK,
@@ -30,7 +31,11 @@ import { buildWorld } from './world';
 export type GameState = 'playing' | 'paused' | 'over';
 export type Result = { id: string; name: string; color: string; score: number; falls: number; isMe: boolean };
 export type GameOptions = { fighter: FighterId; skin: number; bots: Skill };
-export type GameCallbacks = { state(state: GameState, results: Result[]): void; sound(on: boolean): void };
+export type GameCallbacks = {
+  state(state: GameState, results: Result[]): void;
+  sound(on: boolean): void;
+  ready(): void;
+};
 
 const COUNTDOWN = 3.2; // seconds
 const MOST_TICKS = 7; // in one frame, so a slow device never falls behind forever
@@ -55,6 +60,7 @@ export class Game {
   private arenaView = new ArenaView(this.scene);
   private fx = new Fx(this.scene);
   private things = new Things(this.scene, this.fx);
+  private warm = this.things.samples();
   private podium = new Podium(this.scene);
   private rig: CameraRig;
   private hud: Hud;
@@ -96,8 +102,29 @@ export class Game {
       { pause: () => this.pause(), mute: () => this.toggleSound(), press: () => sound.start() },
     );
     addEventListener('resize', this.picture.resize);
+    this.warm.position.set(MIDDLE, -45, MIDDLE);
+    this.scene.add(this.warm);
     this.restart();
-    this.request = requestAnimationFrame(this.frame);
+    this.fx.warmUp();
+    this.prepare();
+  }
+
+  /** Gets the graphics card ready behind the loading words, so the countdown and the fight run smoothly */
+  private prepare() {
+    this.fx.update(0, this.rig.camera.position, this.match.arena);
+    this.drawFighters(0);
+    this.things.update(this.match, 0, 0, 0);
+    this.moveCamera(0, 0);
+    // look down at everything, also at the samples under the arena
+    this.rig.camera.position.set(MIDDLE + 40, 30, MIDDLE + 40);
+    this.rig.camera.lookAt(MIDDLE, -8, MIDDLE);
+    this.rig.camera.updateProjectionMatrix();
+    this.picture.prepare(() => {
+      this.scene.remove(this.warm);
+      this.lastFrame = performance.now();
+      this.request = requestAnimationFrame(this.frame);
+      this.tell.ready();
+    });
   }
 
   restart() {
@@ -107,7 +134,7 @@ export class Game {
     this.podium.hide();
     this.hud.reset();
     this.world.rockEdge(99);
-    this.arenaView.burn.fill(0);
+    this.arenaView.reset();
     this.arenaView.edge.value = 99;
     this.arenaView.blink.value = 0;
     this.edgeWarning = false;
@@ -121,7 +148,9 @@ export class Game {
     this.me = this.match.fighter(myId)!;
     for (const { id, name, color, skins } of FIGHTERS) {
       this.views.get(id)?.dispose();
-      const look = lookOf(id, id === myId ? skin : Math.floor(Math.random() * skins.length));
+      const wears = id === myId ? skin : Math.floor(Math.random() * skins.length);
+      this.hud.skins.set(id, wears);
+      const look = lookOf(id, wears);
       const view = new FighterView(this.scene, name, color, look);
       view.tag.visible = id !== myId;
       view.snap(this.match.fighter(id)!.pos);

@@ -604,6 +604,16 @@ tbody th {
   text-align: center;
   background: var(--night);
 }
+.loading.cover {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.loading strong {
+  font-family: var(--title);
+  font-weight: 400;
+}
+.loading strong,
 .loading h1 {
   font-size: clamp(20px, 3vw, 36px);
   color: var(--sun);

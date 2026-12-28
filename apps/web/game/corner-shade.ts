@@ -29,15 +29,15 @@ export class CornerShade extends Pass {
         vec3 n = normalize(cross(dFdx(p), dFdy(p)));
         float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.283;
         float dark = 0.0;
-        for (int i = 0; i < 14; i++) {
-          float k = (float(i) + 0.5) / 14.0;
+        for (int i = 0; i < 9; i++) {
+          float k = (float(i) + 0.5) / 9.0;
           float a = float(i) * 2.399963 + turn;
           vec2 step = vec2(cos(a) / wide, sin(a)) * sqrt(k) * 0.75 * zoom / -p.z;
           vec3 d = place(vUv + step * 0.5) - p;
           float far = dot(d, d);
           dark += max(0.0, dot(n, d) / sqrt(far + 0.0001) - 0.12) * smoothstep(1.4, 0.2, far);
         }
-        gl_FragColor = vec4(vec3(clamp(1.0 - dark / 14.0 * 2.1, 0.0, 1.0)), 1.0);
+        gl_FragColor = vec4(vec3(clamp(1.0 - dark / 9.0 * 2.1, 0.0, 1.0)), 1.0);
       }`,
   });
   private mix = new THREE.ShaderMaterial({
@@ -46,10 +46,12 @@ export class CornerShade extends Pass {
     fragmentShader: `uniform sampler2D tPicture, tShade; uniform vec2 pixel; varying vec2 vUv;
       void main() {
         float shade = 0.0;
-        for (int x = 0; x < 4; x++) for (int y = 0; y < 4; y++) shade += texture2D(tShade, vUv + (vec2(x, y) - 1.5) * pixel).r;
+        // four reads between the pixels give the average of sixteen
+        shade += texture2D(tShade, vUv + vec2(-1.0, -1.0) * pixel).r + texture2D(tShade, vUv + vec2(1.0, -1.0) * pixel).r;
+        shade += texture2D(tShade, vUv + vec2(-1.0, 1.0) * pixel).r + texture2D(tShade, vUv + vec2(1.0, 1.0) * pixel).r;
         vec4 c = texture2D(tPicture, vUv);
         // shade turns a little purple instead of grey, like the shadows
-        gl_FragColor = vec4(c.rgb * mix(vec3(0.24, 0.17, 0.3), vec3(1.0), shade / 16.0), c.a);
+        gl_FragColor = vec4(c.rgb * mix(vec3(0.24, 0.17, 0.3), vec3(1.0), shade / 4.0), c.a);
       }`,
   });
 

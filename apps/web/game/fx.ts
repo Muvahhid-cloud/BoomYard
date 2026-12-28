@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { Arena, type GameEvent, type Vec3 } from '@boomyard/core';
 import { COLORS } from './block-colors';
 import { sound } from './sound';
-import type { Cube } from './world';
+import { VARIANTS } from './block-textures';
+import { pixelMaterial, type Cube } from './world';
 const MAX = 3800,
   R = Math.random,
   rnd = (a: number, b: number) => a + R() * (b - a),
@@ -19,6 +20,7 @@ type Look = {
   hard?: boolean;
   smash?: boolean;
   wait?: number;
+  /** The kind of block it comes from, so it wears the same picture */ kind?: number;
 };
 type Bit = Look & {
   x: number;
@@ -33,6 +35,7 @@ type Bit = Look & {
   t: number;
 };
 type Part = { o: THREE.Object3D; t: number; v: THREE.Vector3; ax: THREE.Vector3; w: number };
+const WHITE = new THREE.Color('#ffffff');
 const HOT = new THREE.Color('#ff9a4a');
 const FIRE = [C(2.6, 0.62, 0.07), C(2.9, 1.3, 0.18), C(3, 2.1, 0.75), C(1.9, 0.3, 0.05)],
   SMOKE = ['#fff0da', '#e4c8ae', '#a98b84', '#6f5a63'].map((c) => new THREE.Color(c)),
@@ -46,12 +49,15 @@ export class Fx {
   private ri = 0;
   private bodies: Part[] = [];
   private o = new THREE.Object3D();
+  /** Which picture every normal block wears. 0 is none. */
+  private layers = new THREE.InstancedBufferAttribute(new Float32Array(MAX), 1);
   private tint = new THREE.Color();
 
   constructor(private scene: THREE.Scene) {
     const g = new THREE.BoxGeometry(1, 1, 1);
-    this.sets = [new THREE.MeshStandardMaterial({ roughness: 0.8 }), new THREE.MeshBasicMaterial()].map((mat, i) => {
-      const m = new THREE.InstancedMesh(g, mat, MAX);
+    this.sets = [pixelMaterial(0.8, 1), new THREE.MeshBasicMaterial()].map((mat, i) => {
+      const m = new THREE.InstancedMesh(i === 0 ? g.clone() : g, mat, MAX);
+      if (i === 0) m.geometry.setAttribute('aLayer', this.layers);
       m.count = 0;
       m.frustumCulled = false;
       m.castShadow = m.receiveShadow = i === 0;
@@ -256,7 +262,7 @@ export class Fx {
           s,
           col,
           rnd(0.8, 1.6),
-          { grav: 25, hard: true },
+          { grav: 25, hard: true, kind: b.kind },
         );
       go(rnd(0.4, 0.62), 1);
       go(rnd(0.14, 0.28), 1.5);
@@ -269,6 +275,7 @@ export class Fx {
         grav: 25,
         hard: true,
         smash: true,
+        kind: b.kind,
         a: 0,
         b: 0,
         w: rnd(-1.4, 1.4),
@@ -294,6 +301,7 @@ export class Fx {
       if (R() > share) continue;
       const c = Arena.cell(b.index);
       this.add(0, c.x + 0.5, c.y + 0.5, c.z + 0.5, rnd(-0.6, 0.6), 0, rnd(-0.6, 0.6), 0.98, COLORS[b.kind], 3.4, {
+        kind: b.kind,
         grav: 17,
         a: 0,
         b: 0,
@@ -407,7 +415,7 @@ export class Fx {
               rnd(0.2, 0.46),
               q.c,
               rnd(0.5, 1.1),
-              { grav: 25, hard: true },
+              { grav: 25, hard: true, kind: q.kind },
             );
           if (R() < 0.4) this.dust(q.x, q.y - 0.3, q.z, rnd(-2, 2), 1.5, rnd(-2, 2), 0.36);
           thud += 1;
@@ -438,11 +446,13 @@ export class Fx {
         this.o.updateMatrix();
         m.setMatrixAt(n, this.o.matrix);
         // smoke is lit by the fire at first
+        if (m === this.sets[0].m)
+          this.layers.array[n] = q.kind ? q.kind * VARIANTS + (Math.floor(q.life * 97) % VARIANTS) : 0;
         const hot = q.grow ? Math.max(0, f * 2.2 - 1.4) : 0;
-        m.setColorAt(n++, hot ? this.tint.copy(q.c).lerp(HOT, hot * 0.7) : q.c);
+        m.setColorAt(n++, hot ? this.tint.copy(q.c).lerp(HOT, hot * 0.7) : q.kind ? WHITE : q.c);
       }
       m.count = n;
-      for (const a of [m.instanceMatrix, m.instanceColor!]) {
+      for (const a of [m.instanceMatrix, m.instanceColor!, ...(m === this.sets[0].m ? [this.layers] : [])]) {
         a.clearUpdateRanges();
         a.addUpdateRange(0, n * a.itemSize);
         a.needsUpdate = true;
@@ -479,6 +489,13 @@ export class Fx {
         g.r.visible = g.t < 1;
       }
     this.shake *= Math.exp(-6 * dt);
+  }
+  /** Shows one hidden piece of every kind, so the graphics card is ready before the first explosion */
+  warmUp() {
+    for (const glow of [0, 1] as const) this.add(glow, 28, -39, 28, 0, 0, 0, 0.1, FIRE[0], 0.4);
+    this.rings[0].r.position.set(28, -39, 28);
+    this.rings[0].r.visible = true;
+    this.rings[0].t = 0.9;
   }
   confetti(x: number, y: number, z: number) {
     const c = ['#ff5a2b', '#ffcf1a', '#25c9c6', '#ff5fa2', '#86dd3f'][(R() * 5) | 0];

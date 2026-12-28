@@ -35,6 +35,7 @@ export function MatchScreen({ fighter, skin, bots }: GameOptions) {
             setResults(list);
           },
           sound: setSoundOn,
+          ready: () => setReady(true),
         },
       );
       window.boomyard = game.current; // for our tests, and for curious people
@@ -56,6 +57,7 @@ export function MatchScreen({ fighter, skin, bots }: GameOptions) {
     game.current?.picture.setMode(next);
   };
 
+  const [ready, setReady] = useState(false);
   const lobby = `/play?fighter=${fighter}&skin=${skin}`,
     winner = results[0];
   if (broken)
@@ -72,6 +74,11 @@ export function MatchScreen({ fighter, skin, bots }: GameOptions) {
   return (
     <main ref={root} className="arena" data-state={state}>
       <h1 className="hidden">Boomyard match</h1>
+      {!ready && (
+        <div className="loading cover" role="status">
+          <strong>Building the yard</strong>
+        </div>
+      )}
       <canvas aria-label="The match, seen from behind your fighter" />
       <div className="hud">
         <div data-hud="hurt" className="hurt" />
@@ -85,7 +92,7 @@ export function MatchScreen({ fighter, skin, bots }: GameOptions) {
         </div>
         <div data-hud="attacker" className="attacker" />
         <div data-hud="scores" className="scores" />
-        <div data-hud="clock" className="clock" />
+        <div data-hud="clock" className="clock plate" />
         <div data-hud="feed" className="feed" />
         <div data-hud="message" className="message" aria-live="polite">
           <span data-hud="message-big" />

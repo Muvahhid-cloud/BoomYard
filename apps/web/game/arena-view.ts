@@ -1,8 +1,8 @@
-// Draws the arena as one mesh: soft shading in the corners, bevelled edges, a pixel grain and burn marks.
+// Draws the arena in square pieces, so an explosion only changes the pieces it touches: soft shading in the corners, bevelled edges, a pixel grain and burn marks.
 import * as THREE from 'three';
 import { Arena, HEIGHT, MIDDLE, SIZE, type Vec3 } from '@boomyard/core';
 import { COLORS, LEAVES, PAVING } from './block-colors';
-import { blockTextures, MATERIALS, VARIANTS } from './block-textures';
+import { blockTextures, CRACKS, MATERIALS, VARIANTS } from './block-textures';
 import { Plants } from './plants';
 // normal, and the two directions along the face
 const FACES = [
@@ -37,49 +37,36 @@ const FACES = [
     [0, 1, 0],
   ],
 ];
-const MAX = 26000,
-  SHADE = [0.42, 0.62, 0.82, 1];
+const SHADE = [0.42, 0.62, 0.82, 1];
+/** Blocks along one side of a piece */
+const PIECE = 14;
+const PIECES = Math.ceil(SIZE / PIECE);
+const MOST_FACES = 9000;
+/** Name and size of everything a corner of a face needs */
+const PARTS = { position: 3, normal: 3, color: 3, aU: 3, aV: 3, aT: 3, aK: 4 } as const;
+
+/** A piece is built here first, and then copied to its mesh */
+const work = Object.fromEntries(
+  Object.entries(PARTS).map(([name, size]) => [name, new Float32Array(MOST_FACES * 4 * size)]),
+) as Record<keyof typeof PARTS, Float32Array>;
+const workIndex = new Uint16Array(MOST_FACES * 6);
+
 export class ArenaView {
   /** Blocks farther from the middle than this blink red */ edge = { value: 99 };
   blink = { value: 0 };
-  /** How burnt every block is, from 0 to 1 */ burn = new Float32Array(SIZE * SIZE * HEIGHT);
-  private geo = new THREE.BufferGeometry();
-  private mesh: THREE.Mesh;
-  private idx: THREE.BufferAttribute;
-  private p;
-  private n;
-  private c;
-  private u;
-  private v;
-  private t;
-  /** Picture number, open edges, roughness and metalness */ private k;
+  /** How burnt every block is, from 0 to 1 */ private burn = new Float32Array(SIZE * SIZE * HEIGHT);
+  /** The blocks as they are drawn now */ private shown = new Uint8Array(SIZE * SIZE * HEIGHT);
+  private pieces: THREE.Mesh[] = [];
+  private changed = new Set<number>();
   private plants: Plants;
 
   constructor(scene: THREE.Scene) {
-    const g = this.geo,
-      a = (n: string, s: number) => {
-        const b = new THREE.BufferAttribute(new Float32Array(MAX * 4 * s), s);
-        b.setUsage(THREE.DynamicDrawUsage);
-        g.setAttribute(n, b);
-        return b;
-      };
-    this.p = a('position', 3);
-    this.n = a('normal', 3);
-    this.c = a('color', 3);
-    this.u = a('aU', 3);
-    this.v = a('aV', 3);
-    this.t = a('aT', 3);
-    this.k = a('aK', 4);
-    this.plants = new Plants(scene);
-    const idx = new Uint32Array(MAX * 6);
-    this.idx = new THREE.BufferAttribute(idx, 1);
-    g.setIndex(this.idx);
-    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(MIDDLE, 5, MIDDLE), 60);
+    this.plants = new Plants(scene, PIECES * PIECES);
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72 });
     m.onBeforeCompile = (s) => {
       s.uniforms.uEdge = this.edge;
       s.uniforms.uBlink = this.blink;
-      s.uniforms.uBlocks = { value: blockTextures(4) };
+      s.uniforms.uBlocks = { value: blockTextures() };
       s.vertexShader = s.vertexShader
         .replace(
           '#include <common>',
@@ -107,7 +94,13 @@ export class ArenaView {
           diffuseColor.rgb *= block.rgb;
           vec4 sides = vec4(vT.x, 1.0 - vT.x, vT.y, 1.0 - vT.y) * vec4(open(1.0), open(2.0), open(4.0), open(8.0));
           float rim = max(max(sides.x, sides.y), max(sides.z, sides.w));
-          diffuseColor.rgb = mix(diffuseColor.rgb, min(vec3(1.0), diffuseColor.rgb * 1.22 + 0.05), step(0.9375, rim) * (0.35 + 0.65 * near));
+          diffuseColor.rgb = mix(diffuseColor.rgb, min(vec3(1.0), diffuseColor.rgb * 1.22 + 0.05), smoothstep(0.93, 0.975, rim) * (0.35 + 0.65 * near));
+          // hit by a rocket: cracks that get wider with the damage
+          vec2 dx = dFdx(vT.xy), dy = dFdy(vT.xy);
+          if (vT.z > 0.06) {
+            float crack = textureGrad(uBlocks, vec3(vT.xy, ${CRACKS * VARIANTS}.0 + mod(layer, ${VARIANTS}.0)), dx, dy).a;
+            diffuseColor.rgb *= 1.0 - (1.0 - crack) * smoothstep(0.06, 0.3, vT.z) * 0.72;
+          }
           float outside = step(uEdge - 0.01, max(abs(vW.x - 28.0), abs(vW.z - 28.0)));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.06, 0.02), outside * uBlink);`,
         )
@@ -120,21 +113,46 @@ export class ArenaView {
           '#include <normal_fragment_maps>',
           `#include <normal_fragment_maps>
           // light and shade on every pixel that sticks out, and round edges on open sides
-          vec2 texel = (floor(vT.xy * 16.0) + 0.5) / 16.0;
-          float right = textureLod(uBlocks, vec3(texel + vec2(0.0625, 0.0), layer), 0.0).a;
-          float up = textureLod(uBlocks, vec3(texel + vec2(0.0, 0.0625), layer), 0.0).a;
-          vec2 slope = vec2(block.a - right, block.a - up) * 0.55 * near;
+          vec2 slope = vec2(0.0);
+          if (near > 0.02) {
+            vec2 texel = (floor(vT.xy * 32.0) + 0.5) / 32.0;
+            float right = textureLod(uBlocks, vec3(texel + vec2(0.03125, 0.0), layer), 0.0).a;
+            float up = textureLod(uBlocks, vec3(texel + vec2(0.0, 0.03125), layer), 0.0).a;
+            slope = vec2(block.a - right, block.a - up) * 0.62 * near;
+          }
           slope += vec2(smoothstep(0.86, 1.0, sides.x) - smoothstep(0.86, 1.0, sides.y), smoothstep(0.86, 1.0, sides.z) - smoothstep(0.86, 1.0, sides.w)) * 0.8 * near;
           normal = normalize(normal + normalize(vU) * slope.x + normalize(vV) * slope.y);`,
         );
     };
-    this.mesh = new THREE.Mesh(g, m);
-    this.mesh.castShadow = this.mesh.receiveShadow = true;
-    scene.add(this.mesh);
+    for (let i = 0; i < PIECES * PIECES; i++) {
+      const mesh = new THREE.Mesh(new THREE.BufferGeometry(), m);
+      const middle = (n: number) => (n + 0.5) * PIECE;
+      const center = new THREE.Vector3(middle(i % PIECES), HEIGHT / 2, middle(Math.floor(i / PIECES)));
+      mesh.geometry.boundingSphere = new THREE.Sphere(center, Math.hypot(PIECE / 2, HEIGHT / 2, PIECE / 2));
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.pieces.push(mesh);
+      scene.add(mesh);
+    }
   }
+
   update(dt: number) {
     this.plants.update(dt);
   }
+
+  /** A clean arena for a new match */
+  reset() {
+    this.burn.fill(0);
+    this.pieces.forEach((_, i) => this.changed.add(i));
+  }
+
+  /** Shade reaches one block far, so a block at a border also changes the piece next to it */
+  private touch(x: number, z: number) {
+    for (const X of [x - 1, x + 1])
+      for (const Z of [z - 1, z + 1])
+        if (X >= 0 && Z >= 0 && X < SIZE && Z < SIZE)
+          this.changed.add(Math.floor(X / PIECE) + Math.floor(Z / PIECE) * PIECES);
+  }
+
   /** Leaves burn marks around an explosion */
   scorch(p: Vec3, r: number) {
     const R = Math.ceil(r * 1.5);
@@ -147,21 +165,36 @@ export class ArenaView {
           if (X < 0 || Y < 0 || Z < 0 || X >= SIZE || Y >= HEIGHT || Z >= SIZE) continue;
           const d = Math.hypot(X + 0.5 - p.x, Y + 0.5 - p.y, Z + 0.5 - p.z) / (r * 1.5),
             i = Arena.index(X, Y, Z);
-          if (d < 1) this.burn[i] = Math.min(0.62, this.burn[i] + (1 - d) * (0.3 + Math.random() * 0.45));
+          if (d >= 1 || !this.shown[i]) continue;
+          this.burn[i] = Math.min(0.62, this.burn[i] + (1 - d) * (0.3 + Math.random() * 0.45));
+          this.touch(X, Z);
         }
   }
-  /** Builds every visible block face again. Call it after blocks change. */
+  /** Draws what changed since the last time */
   rebuild(arena: Arena) {
-    const { p, n, c, u, v, t, k: info, idx, burn, plants } = this,
-      B = arena.blocks,
-      L = SIZE * SIZE,
-      full = (x: number, y: number, z: number) =>
-        x >= 0 && y >= 0 && z >= 0 && x < SIZE && y < HEIGHT && z < SIZE && B[x + z * SIZE + y * L] > 0;
+    for (let i = 0; i < this.shown.length; i++) {
+      if (this.shown[i] === arena.blocks[i]) continue;
+      this.shown[i] = arena.blocks[i];
+      this.touch(i % SIZE, Math.floor(i / SIZE) % SIZE);
+    }
+    for (const piece of this.changed) this.build(piece);
+    this.changed.clear();
+  }
+
+  private build(piece: number) {
+    const { burn, plants } = this;
+    const { position: p, normal: n, color: c, aU: u, aV: v, aT: t, aK: info } = work;
+    const B = this.shown;
+    const L = SIZE * SIZE;
+    const full = (x: number, y: number, z: number) =>
+      x >= 0 && y >= 0 && z >= 0 && x < SIZE && y < HEIGHT && z < SIZE && B[x + z * SIZE + y * L] > 0;
+    const startX = (piece % PIECES) * PIECE;
+    const startZ = Math.floor(piece / PIECES) * PIECE;
     let k = 0;
-    plants.begin();
+    plants.begin(piece);
     for (let y = 0; y < HEIGHT; y++)
-      for (let z = 0; z < SIZE; z++)
-        for (let x = 0; x < SIZE; x++) {
+      for (let z = startZ; z < Math.min(SIZE, startZ + PIECE); z++)
+        for (let x = startX; x < Math.min(SIZE, startX + PIECE); x++) {
           const i = x + z * SIZE + y * L,
             kind = B[i];
           if (!kind) continue;
@@ -176,7 +209,7 @@ export class ArenaView {
               nx = x + N[0],
               ny = y + N[1],
               nz = z + N[2];
-            if (full(nx, ny, nz) || k >= MAX) continue;
+            if (full(nx, ny, nz) || k >= MOST_FACES) continue;
             const isOpen = (d: number[], sign: number) => !full(x + d[0] * sign, y + d[1] * sign, z + d[2] * sign);
             const edges = +isOpen(U, 1) + 2 * +isOpen(U, -1) + 4 * +isOpen(V, 1) + 8 * +isOpen(V, -1);
             const layer = kind * VARIANTS + ((seed + f) % VARIANTS);
@@ -191,23 +224,23 @@ export class ArenaView {
               ao.push(s);
               const j = (k * 4 + q) * 3;
               for (let w = 0; w < 3; w++) {
-                p.array[j + w] = (w === 0 ? x : w === 1 ? y : z) + 0.5 + N[w] * 0.5 + U[w] * su * 0.5 + V[w] * sv * 0.5;
-                n.array[j + w] = N[w];
-                u.array[j + w] = U[w];
-                v.array[j + w] = V[w];
+                p[j + w] = (w === 0 ? x : w === 1 ? y : z) + 0.5 + N[w] * 0.5 + U[w] * su * 0.5 + V[w] * sv * 0.5;
+                n[j + w] = N[w];
+                u[j + w] = U[w];
+                v[j + w] = V[w];
               }
               // shade keeps a little more blue than red
-              c.array[j] = tone * s;
-              c.array[j + 1] = tone * (s * 0.97 + 0.03 * Math.sqrt(s));
-              c.array[j + 2] = tone * (s * 0.8 + 0.2 * Math.sqrt(s));
-              info.array.set([layer, edges, roughness, metalness], (k * 4 + q) * 4);
-              t.array[j] = su * 0.5 + 0.5;
-              t.array[j + 1] = sv * 0.5 + 0.5;
-              t.array[j + 2] = seed;
+              c[j] = tone * s;
+              c[j + 1] = tone * (s * 0.97 + 0.03 * Math.sqrt(s));
+              c[j + 2] = tone * (s * 0.8 + 0.2 * Math.sqrt(s));
+              info.set([layer, edges, roughness, metalness], (k * 4 + q) * 4);
+              t[j] = su * 0.5 + 0.5;
+              t[j + 1] = sv * 0.5 + 0.5;
+              t[j + 2] = burn[i];
             }
             const o = k * 4,
               w = k * 6;
-            idx.array.set(
+            workIndex.set(
               ao[0] + ao[2] > ao[1] + ao[3]
                 ? [o, o + 1, o + 2, o, o + 2, o + 3]
                 : [o + 1, o + 2, o + 3, o + 1, o + 3, o],
@@ -217,14 +250,29 @@ export class ArenaView {
           }
         }
     plants.end();
-    for (const a of [p, n, c, u, v, t, info]) {
-      a.clearUpdateRanges();
-      a.addUpdateRange(0, k * 4 * a.itemSize);
-      a.needsUpdate = true;
+    this.copy(this.pieces[piece], k);
+  }
+
+  private copy(mesh: THREE.Mesh, faces: number) {
+    const { geometry } = mesh;
+    mesh.visible = faces > 0;
+    if ((geometry.index?.count ?? 0) < faces * 6) {
+      // a little room to grow, because holes make new faces
+      const room = Math.min(MOST_FACES, Math.ceil(faces * 1.3) + 60);
+      geometry.dispose();
+      for (const [name, size] of Object.entries(PARTS))
+        geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(room * 4 * size), size));
+      geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(room * 6), 1));
     }
-    idx.clearUpdateRanges();
-    idx.addUpdateRange(0, k * 6);
-    idx.needsUpdate = true;
-    this.geo.setDrawRange(0, k * 6);
+    const send = (to: THREE.BufferAttribute, from: Float32Array | Uint16Array, count: number) => {
+      (to.array as Float32Array).set(from.subarray(0, count));
+      to.clearUpdateRanges();
+      to.addUpdateRange(0, count);
+      to.needsUpdate = true;
+    };
+    for (const [name, size] of Object.entries(PARTS))
+      send(geometry.getAttribute(name) as THREE.BufferAttribute, work[name as keyof typeof PARTS], faces * 4 * size);
+    send(geometry.index!, workIndex, faces * 6);
+    geometry.setDrawRange(0, faces * 6);
   }
 }

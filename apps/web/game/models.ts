@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { GUNS, type GunId } from '@boomyard/core';
+import { joinBoxes, paintMaterial } from './merge';
 const geos = new Map<string, THREE.BufferGeometry>();
 /** A box with soft edges. Boxes of the same size share one shape. */
 export const roundBox = (w: number, h: number, d: number) => {
@@ -41,7 +42,24 @@ const b = (
   m.castShadow = true;
   g.add(m);
 };
-export function gunModel(id: GunId) {
+const paint = paintMaterial();
+const made = new Map<string, THREE.Group>();
+/** Builds a model once, joins its boxes, and gives out copies that share the same shapes */
+function copyOf(name: string, build: () => THREE.Group) {
+  let model = made.get(name);
+  if (!model) {
+    model = build();
+    joinBoxes(model, paint, (material) => material.emissiveIntensity === 1);
+    made.set(name, model);
+  }
+  return model.clone();
+}
+export const gunModel = (id: GunId) => copyOf(`gun ${id}`, () => buildGun(id));
+export const rocketModel = (id: GunId) => copyOf(`rocket ${id}`, () => buildRocket(id));
+export const heartModel = () => copyOf('heart', buildHeart);
+export const barrelModel = () => copyOf('barrel', buildBarrel);
+
+function buildGun(id: GunId) {
   const g = new THREE.Group(),
     c = GUNS[id].color,
     k = '#2a2230',
@@ -92,7 +110,7 @@ export function gunModel(id: GunId) {
   }
   return g;
 }
-export function rocketModel(id: GunId) {
+function buildRocket(id: GunId) {
   const w = GUNS[id],
     g = new THREE.Group();
   if (id === 'pinball') {
@@ -107,7 +125,7 @@ export function rocketModel(id: GunId) {
   g.scale.setScalar(w.size);
   return g;
 }
-export function heartModel() {
+function buildHeart() {
   const g = new THREE.Group();
   [' ## ## ', '#######', '#######', ' ##### ', '  ###  ', '   #   '].forEach((r, y) =>
     [...r].forEach(
@@ -118,7 +136,7 @@ export function heartModel() {
   );
   return g;
 }
-export function barrelModel() {
+function buildBarrel() {
   const g = new THREE.Group();
   b(g, 0.86, 1.16, 0.86, '#d8321c', 0, 0.58, 0);
   b(g, 0.92, 0.12, 0.92, '#46384f', 0, 0.2, 0);

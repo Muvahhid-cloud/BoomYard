@@ -1,18 +1,19 @@
 // Small plants and pebbles on the arena. They belong to a block, and they are gone when it is.
 import * as THREE from 'three';
 
-const MOST = 2600;
+const MOST = 700; // in one piece of the arena
 const GREENS = ['#8fe04a', '#5fbf35', '#b2ea5c', '#48a83a'].map((c) => new THREE.Color(c));
 const FLOWERS = ['#ff7eb6', '#fff1c9', '#ffd23f'].map((c) => new THREE.Color(c));
 const PEBBLES = ['#c99a68', '#f6d9a8'].map((c) => new THREE.Color(c));
 
 export class Plants {
+  private meshes: THREE.InstancedMesh[];
   private mesh: THREE.InstancedMesh;
   private time = { value: 0 };
   private count = 0;
   private spot = new THREE.Object3D();
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, pieces: number) {
     const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
     const material = new THREE.MeshStandardMaterial({ roughness: 0.9 });
     material.onBeforeCompile = (shader) => {
@@ -28,12 +29,16 @@ export class Plants {
           transformed.x += wind * position.y * step(0.15, tall) * 1.1;`,
         );
     };
-    this.mesh = new THREE.InstancedMesh(box, material, MOST);
-    this.mesh.setColorAt(0, GREENS[0]);
-    this.mesh.count = 0;
-    this.mesh.frustumCulled = false;
-    this.mesh.receiveShadow = true;
-    scene.add(this.mesh);
+    this.meshes = Array.from({ length: pieces }, () => {
+      const mesh = new THREE.InstancedMesh(box, material, MOST);
+      mesh.setColorAt(0, GREENS[0]);
+      mesh.count = 0;
+      mesh.frustumCulled = false;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      return mesh;
+    });
+    this.mesh = this.meshes[0];
   }
 
   update(dt: number) {
@@ -41,7 +46,8 @@ export class Plants {
   }
 
   /** Call begin(), then grow() for every open block top, then end() */
-  begin() {
+  begin(piece: number) {
+    this.mesh = this.meshes[piece];
     this.count = 0;
   }
 

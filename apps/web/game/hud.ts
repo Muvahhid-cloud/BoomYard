@@ -1,12 +1,15 @@
 // The words and numbers on top of the game. They change every frame, so they skip React and touch the page directly.
 import { GUNS, MOVE, type Fighter, type GameEvent, type Match, type Vec3 } from '@boomyard/core';
 import * as THREE from 'three';
+import { drawKillScene } from './kill-scene';
 import { colorOf } from './skins';
 import type { DropView } from './things';
 
 type Knockout = Extract<GameEvent, { type: 'knockout' }>;
 const LOW_HEALTH = 30;
 const LAST_SECONDS = 10;
+const FAR = 26; // metres
+const MESSAGE_TIME = 5000;
 
 /** A small element with a class and some text */
 function make(tag: string, text = '', className = '') {
@@ -25,6 +28,7 @@ function replay(el: HTMLElement, className: string) {
 export class Hud {
   private parts = new Map<string, HTMLElement>();
   private tags = new Map<number, HTMLElement>();
+  /** Which skin everybody wears in this match */ readonly skins = new Map<string, number>();
   private messageTime = 0;
   private hurtGlow = 0;
   private attacker: Vec3 | null = null;
@@ -35,7 +39,9 @@ export class Hud {
   constructor(
     private root: HTMLElement,
     private myId: string,
-  ) {}
+  ) {
+    drawKillScene(this.part('feed'));
+  }
 
   /** Finds the element marked with data-hud="name" */
   private part(name: string): HTMLElement {
@@ -67,27 +73,50 @@ export class Hud {
   scores(standings: Fighter[]) {
     this.part('scores').replaceChildren(
       ...standings.map((f) => {
-        const row = make('div', '', f.id === this.myId ? 'me' : '');
+        const row = make('div', '', `plate ${f.id === this.myId ? 'me' : ''}`);
         row.style.setProperty('--c', colorOf(f.id));
-        row.append(make('span', f.name), make('b', String(f.score)));
+        row.append(this.face(f.id), make('span', f.name), make('b', String(f.score)));
         return row;
       }),
     );
   }
 
+  /** The small picture of a fighter, in the skin of this match */
+  private face(id: string) {
+    const picture = make('img') as HTMLImageElement;
+    picture.src = `/media/${id}-${this.skins.get(id) ?? 0}.png`;
+    picture.alt = '';
+    return picture;
+  }
+
   /** "TANK blew up MOSS" */
   knockout({ by, target, fell }: Knockout, nameOf: (id: string) => string) {
-    const who = (id: string) => {
+    const nameTag = (id: string) => {
       const name = make('b', nameOf(id));
       name.style.color = colorOf(id);
       return name;
     };
-    const line = make('div');
-    if (by) line.append(who(by), fell ? ' knocked off ' : ' blew up ', who(target));
-    else line.append(who(target), fell ? ' fell off' : ' went boom');
+    const mine = by === this.myId || target === this.myId;
+    const line = make('div', '', `plate ${fell ? 'fell' : 'boom'} ${mine ? 'mine' : ''}`);
+    line.style.setProperty('--c', colorOf(by ?? target));
+    if (by) {
+      const shooter = make('div', '', 'shooter');
+      shooter.append(this.face(by));
+      line.append(shooter, nameTag(by));
+    }
+    // the rocket flies through here, and afterwards a fire or an arrow stays
+    const scene = make('div', '', 'scene');
+    scene.setAttribute('role', 'img');
+    scene.setAttribute('aria-label', fell ? (by ? 'knocked off' : 'fell off') : by ? 'blew up' : 'exploded');
+    scene.append(make('i', '', fell ? 'arrow' : 'fire'));
+    if (by && !fell) scene.append(make('i', '', 'rocket'));
+    const victim = make('div', '', 'victim');
+    victim.append(this.face(target));
+    if (!fell) victim.append(make('i', '', 'fire'), make('i', '', 'blast'));
+    line.append(scene, victim, nameTag(target));
     const feed = this.part('feed');
     feed.prepend(line);
-    setTimeout(() => line.remove(), 4500);
+    setTimeout(() => line.remove(), MESSAGE_TIME);
     while (feed.children.length > 4) feed.lastChild?.remove();
   }
 
@@ -161,13 +190,22 @@ export class Hud {
       if (!tag) {
         tag = make('div', '', 'tag');
         tag.style.setProperty('--c', GUNS[d.gun].color);
+        const plate = make('div', '', 'plate');
+        const picture = make('img') as HTMLImageElement;
+        picture.src = `/media/${d.gun}.png`;
+        picture.alt = '';
+        plate.append(picture, make('b', GUNS[d.gun].name), make('span'));
+        tag.append(plate, make('i'));
         this.part('labels').append(tag);
         this.tags.set(d.id, tag);
       }
       const visible = this.project(view.model.position, 1.5, camera);
       tag.style.display = visible ? '' : 'none';
       if (!visible) continue;
-      tag.textContent = `${GUNS[d.gun].name} ${Math.round(view.model.position.distanceTo(me.pos))} m`;
+      const meters = Math.round(view.model.position.distanceTo(me.pos));
+      tag.querySelector('span')!.textContent = `${meters} m`;
+      // far guns only show their picture, so the screen stays calm
+      tag.classList.toggle('far', meters > FAR);
       const x = (this.spot.x * 0.5 + 0.5) * innerWidth;
       const y = (0.5 - this.spot.y * 0.5) * innerHeight;
       tag.style.transform = `translate(-50%, -100%) translate(${x}px, ${y}px)`;
