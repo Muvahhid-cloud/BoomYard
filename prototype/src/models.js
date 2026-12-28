@@ -1,0 +1,23 @@
+// The shapes of guns and rockets.
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { GUNS } from '../../packages/core/src/index.ts';
+const geos = new Map(); export const roundBox = (w, h, d) => { const k = `${w},${h},${d}`; if (!geos.has(k)) geos.set(k, new RoundedBoxGeometry(w, h, d, 1, Math.min(w, h, d) * 0.16)); return geos.get(k); };
+const mats = new Map(); const mat = (c, glow) => { const k = c + (glow ? 1 : 0); if (!mats.has(k)) mats.set(k, new THREE.MeshStandardMaterial({ color: c, roughness: 0.4, metalness: 0.15, ...(glow ? { emissive: c, emissiveIntensity: 2.4 } : {}) })); return mats.get(k); };
+const b = (g, w, h, d, c, x, y, z, glow) => { const m = new THREE.Mesh(roundBox(w, h, d), mat(c, glow)); m.position.set(x, y, z); m.castShadow = true; g.add(m); };
+export function gunModel(id) {
+  const g = new THREE.Group(), c = GUNS[id].color, k = '#2a2230', s = '#d9d0c2';
+  if (id === 'boomer') { b(g, 0.26, 0.26, 1.2, c, 0, 0, 0); b(g, 0.36, 0.36, 0.2, k, 0, 0, -0.62); b(g, 0.28, 0.28, 0.08, '#fff0d6', 0, 0, -0.42); b(g, 0.36, 0.36, 0.16, k, 0, 0, 0.6); b(g, 0.1, 0.18, 0.2, s, 0, 0.2, -0.1); b(g, 0.1, 0.24, 0.12, k, 0, -0.22, 0.05); }
+  if (id === 'trident') { for (const [x, y] of [[-0.16, -0.06], [0.16, -0.06], [0, 0.18]]) { b(g, 0.2, 0.2, 1.1, c, x, y, -0.05); b(g, 0.24, 0.24, 0.14, k, x, y, -0.6); } b(g, 0.5, 0.4, 0.34, k, 0, 0.03, 0.3); }
+  if (id === 'hound') { b(g, 0.42, 0.4, 0.9, k, 0, 0, 0); b(g, 0.3, 0.3, 0.3, c, 0, 0, -0.56); b(g, 0.5, 0.1, 0.5, c, 0, 0.24, 0.1); b(g, 0.12, 0.3, 0.12, s, 0.2, 0.36, 0.2); b(g, 0.14, 0.14, 0.14, c, 0.2, 0.56, 0.2, 1); }
+  if (id === 'pinball') { b(g, 0.46, 0.46, 0.5, c, 0, 0, 0.12); b(g, 0.3, 0.3, 0.6, k, 0, 0, -0.35); b(g, 0.4, 0.4, 0.14, s, 0, 0, -0.62); b(g, 0.2, 0.2, 0.2, c, 0, 0.3, 0.12, 1); }
+  if (id === 'hornet') { b(g, 0.56, 0.56, 0.6, k, 0, 0, 0.1); for (const x of [-0.17, 0, 0.17]) for (const y of [-0.17, 0, 0.17]) b(g, 0.12, 0.12, 0.3, c, x, y, -0.3, 1); b(g, 0.6, 0.12, 0.3, c, 0, 0.32, 0.1); }
+  if (id === 'sunburn') { b(g, 0.6, 0.6, 1.1, k, 0, 0, 0.1); b(g, 0.5, 0.5, 0.4, c, 0, 0, -0.6, 1); b(g, 0.3, 0.3, 0.3, '#ffe600', 0, 0, -0.9, 1); b(g, 0.7, 0.14, 0.2, '#ffe600', 0, 0, -0.2); b(g, 0.7, 0.14, 0.2, '#ffe600', 0, 0, 0.3); }
+  return g;
+}
+export function rocketModel(id) {
+  const w = GUNS[id], g = new THREE.Group(); if (id === 'pinball') { b(g, 0.5, 0.5, 0.5, w.color, 0, 0, 0, 1); b(g, 0.56, 0.16, 0.56, '#2a2230', 0, 0, 0); } else { b(g, 0.24, 0.24, 0.6, '#fff4d8', 0, 0, 0); b(g, 0.2, 0.2, 0.22, w.color, 0, 0, -0.38, 1); b(g, 0.5, 0.06, 0.18, w.color, 0, 0, 0.26); b(g, 0.06, 0.5, 0.18, w.color, 0, 0, 0.26); }
+  g.scale.setScalar(w.size); return g;
+}
+export function heartModel() { const g = new THREE.Group(); [' ## ## ', '#######', '#######', ' ##### ', '  ###  ', '   #   '].forEach((r, y) => [...r].forEach((c, x) => c === '#' && b(g, 0.17, 0.17, 0.3, y === 1 && x === 1 ? '#ffe3ea' : '#ff2f5e', (x - 3) * 0.165, (2.5 - y) * 0.165, 0, 1))); return g; }
+export function barrelModel() { const g = new THREE.Group(); b(g, 0.86, 1.16, 0.86, '#d8321c', 0, 0.58, 0); b(g, 0.92, 0.12, 0.92, '#46384f', 0, 0.2, 0); b(g, 0.92, 0.12, 0.92, '#46384f', 0, 0.96, 0); b(g, 0.9, 0.3, 0.9, '#ffcf1a', 0, 0.58, 0); b(g, 0.94, 0.1, 0.3, '#2a2230', 0, 0.58, 0); b(g, 0.3, 0.1, 0.94, '#2a2230', 0, 0.58, 0); return g; }
