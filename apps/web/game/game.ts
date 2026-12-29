@@ -1,6 +1,7 @@
 // One match on the screen. The core decides what happens. This class feeds it the controls and shows the result.
 import {
   FIGHTERS,
+  pickArena,
   GUNS,
   NO_INPUT,
   itemOf,
@@ -9,6 +10,8 @@ import {
   OnlineMatch,
   RULES,
   TICK,
+  type ArenaChoice,
+  type ArenaId,
   type Fighter,
   type FighterId,
   type GameEvent,
@@ -19,6 +22,7 @@ import {
 } from '@boomyard/core';
 import * as THREE from 'three';
 import { ArenaView } from './arena-view';
+import { paintBlocks } from './block-textures';
 import { CameraRig } from './camera-rig';
 import type { Connection } from './connection';
 import { Controls } from './controls';
@@ -31,16 +35,16 @@ import { PowerView } from './power-view';
 import { colorOf, lookOf } from './skins';
 import { sound } from './sound';
 import { Things } from './things';
+import { THEMES } from './themes';
 import { UPRIGHT_PHONE } from '@/lib/sideways';
 import { buildWorld } from './world';
 
 export type GameState = 'playing' | 'paused' | 'over';
 export type Result = { id: string; name: string; color: string; score: number; falls: number; isMe: boolean };
-export type GameOptions = { fighter: FighterId; skin: number; bots: Skill };
+export type GameOptions = { fighter: FighterId; skin: number; bots: Skill; arena: ArenaChoice };
 type FighterLook = { name: string; skin: number };
 export type GameCallbacks = {
   state(state: GameState, results: Result[]): void;
-  sound(on: boolean): void;
   ready(): void;
 };
 
@@ -79,6 +83,7 @@ export class Game {
   /** The match waits while a phone is held upright */
   private upright = matchMedia(UPRIGHT_PHONE);
 
+  /** The arena that is on the screen now */ private place: ArenaId | null = null;
   private countdown = 0;
   private lastCount = 0;
   private leftover = 0; // time that did not fill a whole tick yet
@@ -103,7 +108,6 @@ export class Game {
     const touch = matchMedia('(pointer: coarse)').matches;
     this.rig = new CameraRig(this.calm);
     this.picture = new Picture(canvas, this.scene, this.rig.camera, touch);
-    this.scene.environment = this.world.reflections(this.picture.renderer);
     this.scene.environmentIntensity = 0.6;
     this.hud = new Hud(root, options.fighter);
     this.controls = new Controls(
@@ -111,7 +115,7 @@ export class Game {
       root.querySelector<HTMLElement>('[data-hud="pad"]')!,
       root.querySelector<HTMLElement>('[data-hud="nub"]')!,
       touch,
-      { pause: () => this.pause(), mute: () => this.toggleSound(), press: () => sound.start() },
+      { pause: () => this.pause(), press: () => sound.start() },
     );
     addEventListener('resize', this.picture.resize);
     this.warm.position.set(MIDDLE, -45, MIDDLE);
@@ -142,6 +146,8 @@ export class Game {
 
   restart() {
     const { fighter: myId, skin, bots } = this.options;
+    const online = this.online?.match;
+    this.dressPlace(online?.arena.id ?? pickArena(this.options.arena, this.place));
     this.things.clear();
     this.fx.clear();
     this.podium.hide();
@@ -152,11 +158,11 @@ export class Game {
     this.arenaView.blink.value = 0;
     this.edgeWarning = false;
 
-    const online = this.online?.match;
     this.match =
       online ??
       new Match({
         seed: Math.floor(Math.random() * 2 ** 32),
+        arena: this.place!,
         players: FIGHTERS.map(({ id, name }) =>
           id === myId ? { id, name: 'YOU', isBot: false } : { id, name, isBot: true, skill: bots },
         ),
@@ -183,6 +189,16 @@ export class Game {
     this.setState('playing');
     this.controls.holdMouse();
     if (this.match.over) this.untilResults = 0.1;
+  }
+
+  private dressPlace(arena: ArenaId) {
+    if (this.place === arena) return;
+    this.place = arena;
+    paintBlocks(THEMES[arena]);
+    this.arenaView.dress(THEMES[arena]);
+    this.world.dress(arena);
+    this.scene.environment?.dispose();
+    this.scene.environment = this.world.reflections(this.picture.renderer);
   }
 
   /** Puts on new clothes when somebody joins or leaves */
@@ -226,11 +242,6 @@ export class Game {
     if (this.state !== 'paused') return;
     this.setState('playing');
     this.controls.holdMouse();
-  }
-
-  toggleSound() {
-    sound.set(!sound.on);
-    this.tell.sound(sound.on);
   }
 
   /** For scripts/make-media.mjs */
@@ -303,7 +314,8 @@ export class Game {
     if (number === this.lastCount) return;
     this.lastCount = number;
     if (number > 0) {
-      this.hud.say(String(number), '#fff0d6', 1);
+      const { name, text } = this.match.arena.plan;
+      this.hud.say(String(number), '#fff0d6', 1, `${name}: ${text}`);
       sound.beep();
     } else {
       this.countdown = 0;
@@ -413,19 +425,11 @@ export class Game {
         this.killer = null;
         break;
 
-      case 'gunDropped':
-        hud.say(`${GUNS[e.gun].name} incoming`, GUNS[e.gun].color, 1.5);
-        break;
-
       case 'gunTaken':
         this.sparkle(e.pos, glowOf(e.gun), 20);
         if (!isMe(e.by)) break;
         hud.say(GUNS[e.gun].name, GUNS[e.gun].color, 1.8, GUNS[e.gun].text);
         sound.pick();
-        break;
-
-      case 'powerDropped':
-        hud.say(`${itemOf(e.power).name} incoming`, itemOf(e.power).color, 1.5);
         break;
 
       case 'powerTaken':
@@ -546,6 +550,7 @@ export class Game {
     }
     for (const f of this.match.fighters) {
       const view = this.views.get(f.id)!;
+      if (f.away) view.root.visible = false;
       view.pos.copy(f.pos);
       if (f.respawn > 0) continue;
       view.place(this.leftover / TICK);

@@ -1,4 +1,5 @@
 export * from './arena.ts';
+export { ARENAS, cleanArena, pickArena, planOf, type ArenaChoice, type ArenaId } from './arenas.ts';
 export { SKILLS } from './bots.ts';
 export * from './fighters.ts';
 export * from './match.ts';

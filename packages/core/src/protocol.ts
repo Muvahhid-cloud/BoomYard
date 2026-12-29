@@ -1,17 +1,24 @@
 // The messages between a browser and the game server. The server checks everything that comes in.
+import { cleanArena, type ArenaChoice, type ArenaId } from './arenas.ts';
+import { SKILLS } from './bots.ts';
 import { safeChoice, type FighterId } from './fighters.ts';
 import { POWER_IDS, type ItemId } from './powers.ts';
-import type { Drop, Fighter, GameEvent, Input, Rocket } from './types.ts';
+import type { Drop, Fighter, GameEvent, Input, Rocket, Skill } from './types.ts';
 import { GUNS, type GunId } from './weapons.ts';
 
 /** Goes up when old browsers and new servers no longer understand each other */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 /** The server sends an update after this many ticks */
 export const SNAPSHOT_EVERY = 3;
 export const NAME_LENGTH = 12;
 /** Room codes have no vowels, so they never spell a word */
 export const CODE_LETTERS = 'BCDFGHJKLMNPQRSTVWXZ';
 const MOST_INPUTS = 20; // in one message
+
+/** Who fights in the empty places of a room */
+export type RoomBots = Skill | 'none';
+export const cleanBots = (bots: unknown): RoomBots =>
+  bots === 'none' || (typeof bots === 'string' && Object.hasOwn(SKILLS, bots)) ? (bots as RoomBots) : 'normal';
 
 export type Join = {
   t: 'join';
@@ -22,6 +29,8 @@ export type Join = {
   /** quick: any open match. create: a new private room. join: the room with this code. */ mode:
     'quick' | 'create' | 'join';
   code: string;
+  /** For a new private room */ bots: RoomBots;
+  arena: ArenaChoice;
   /** Gives you your old place back after a lost connection */ token: string;
   /** Proves who you are, signed by the website. Empty for guests. */ ticket: string;
 };
@@ -30,9 +39,12 @@ export type Controls = { t: 'input'; first: number; list: Input[] };
 export type ClientMessage = Join | Controls;
 
 export type Problem = 'no-room' | 'full' | 'busy' | 'old-version' | 'bad-message' | 'elsewhere';
-export type Seat = { id: string; name: string; skin: number; bot: boolean };
+export type Seat = { id: string; name: string; skin: number; bot: boolean; /** Nobody is here */ away: boolean };
 /** Everything about your own fighter, exact enough to predict its next moves */
-export type OwnState = Omit<Fighter, 'id' | 'name' | 'isBot' | 'skill' | 'lastHitBy' | 'lastHitAge' | 'blocked'>;
+export type OwnState = Omit<
+  Fighter,
+  'id' | 'name' | 'isBot' | 'away' | 'skill' | 'lastHitBy' | 'lastHitAge' | 'blocked'
+>;
 /** Explosions name only the numbers of the blocks. The browser knows what kind they are. */
 export type WireEvent =
   | Exclude<GameEvent, { type: 'exploded' | 'edgeFell' }>
@@ -62,6 +74,8 @@ export type Welcome = {
   token: string;
   code: string;
   open: boolean;
+  arena: ArenaId;
+  /** False in a private room where only people fight */ bots: boolean;
   /** Seconds until the match starts. 0 when it is already running. */ wait: number;
   over: boolean;
   /** One bit for every block that is still there, as base64 */ blocks: string;
@@ -90,7 +104,7 @@ export function packFighter(f: Fighter): number[] {
     round(f.respawn, 100),
     f.score,
     f.falls,
-    flag(f.grounded, 1) + flag(f.flying, 2) + flag(f.dashTime > 0, 4),
+    flag(f.grounded, 1) + flag(f.flying, 2) + flag(f.dashTime > 0, 4) + flag(f.away, 8),
     ...POWER_IDS.map((id) => round(powers[id], 10)),
   ];
 }
@@ -108,6 +122,7 @@ export function unpackFighter(p: number[]) {
     grounded: (p[13] & 1) > 0,
     flying: (p[13] & 2) > 0,
     dashTime: p[13] & 4 ? 0.1 : 0,
+    away: (p[13] & 8) > 0,
     powers: { shield: p[14], jetpack: p[15], double: p[16], magnet: p[17] },
   };
 }
@@ -222,7 +237,8 @@ export function readClientMessage(text: string): ClientMessage | null {
     const ticket = typeof m.ticket === 'string' && m.ticket.length < 600 ? m.ticket : '';
     const [name, code] = [cleanName(m.name), cleanCode(m.code)];
     const { fighter, skin } = safeChoice(m.fighter, m.skin);
-    return { t: 'join', v: Number(m.v), name, fighter, skin, mode, code, token, ticket };
+    const [bots, arena] = [cleanBots(m.bots), cleanArena(m.arena)];
+    return { t: 'join', v: Number(m.v), name, fighter, skin, mode, code, bots, arena, token, ticket };
   }
 
   if (m.t !== 'input' || !Number.isSafeInteger(m.first) || (m.first as number) < 1) return null;

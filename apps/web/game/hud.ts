@@ -227,7 +227,7 @@ export class Hud {
     }
   }
 
-  /** Names and distances above everything that has dropped */
+  /** A small picture above everything that has dropped */
   dropTags(match: Match, views: Map<number, DropView>, me: Fighter, camera: THREE.Camera) {
     for (const [id, tag] of this.tags)
       if (!views.has(id)) {
@@ -243,7 +243,7 @@ export class Hud {
         tag.style.setProperty('--c', itemOf(d.item).color);
         tag.classList.toggle('power', isPower(d.item));
         const plate = make('div', '', 'plate');
-        plate.append(this.picture(d.item), make('b', itemOf(d.item).name), make('span'));
+        plate.append(this.picture(d.item));
         tag.append(plate, make('i'));
         this.part('labels').append(tag);
         this.tags.set(d.id, tag);
@@ -251,10 +251,7 @@ export class Hud {
       const visible = this.project(view.model.position, 1.5, camera);
       tag.style.display = visible ? '' : 'none';
       if (!visible) continue;
-      const meters = Math.round(view.model.position.distanceTo(me.pos));
-      tag.querySelector('span')!.textContent = `${meters} m`;
-      // far guns only show their picture, so the screen stays calm
-      tag.classList.toggle('far', meters > FAR);
+      tag.classList.toggle('far', view.model.position.distanceTo(me.pos) > FAR);
       const x = (this.spot.x * 0.5 + 0.5) * innerWidth;
       const y = (0.5 - this.spot.y * 0.5) * innerHeight;
       tag.style.transform = `translate(-50%, -100%) translate(${x}px, ${y}px)`;

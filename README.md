@@ -51,7 +51,8 @@ npm run build       builds the website and the game
 npm run test:web    visits the built website in Chrome and plays matches
 npm run types       checks the types
 npm run format      tidies the code
-npm run media       makes the pixel pictures and the trailer again
+npm run media       makes the pixel pictures again
+npm run film        films the trailer again, one picture at a time (needs ffmpeg)
 ```
 
 ## Put it online

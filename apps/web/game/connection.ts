@@ -10,7 +10,7 @@ import {
   type Welcome,
 } from '@boomyard/core';
 
-export type JoinChoice = Pick<Join, 'mode' | 'code' | 'name' | 'fighter' | 'skin'>;
+export type JoinChoice = Pick<Join, 'mode' | 'code' | 'name' | 'fighter' | 'skin' | 'bots' | 'arena'>;
 export type Trouble = Problem | 'no-server';
 export type ConnectionCallbacks = {
   /** A match to play, also after every restart and every lost connection */

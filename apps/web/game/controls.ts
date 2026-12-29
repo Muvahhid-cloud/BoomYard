@@ -27,7 +27,7 @@ export class Controls {
     pad: HTMLElement,
     private stickNub: HTMLElement,
     private touch: boolean,
-    private on: { pause(): void; mute(): void; press(): void },
+    private on: { pause(): void; press(): void },
   ) {
     const { signal } = this.listeners;
     document.addEventListener('pointerlockchange', () => this.lockChanged(), { signal });
@@ -124,7 +124,6 @@ export class Controls {
   private keyPressed(e: KeyboardEvent) {
     if (!this.active || e.ctrlKey || e.metaKey) return;
     if (!e.repeat) {
-      if (e.code === 'KeyM') this.on.mute();
       if (e.code.startsWith('Shift')) this.dashTapped = true;
       if (e.code === 'Escape' && !this.locked) this.on.pause();
     }

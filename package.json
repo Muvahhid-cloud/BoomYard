@@ -20,6 +20,7 @@
     "test:accounts": "node --test apps/web/test/players.test.mjs",
     "test:web": "node --test apps/web/test/*.test.mjs",
     "media": "node apps/web/scripts/make-media.mjs",
+    "film": "node apps/web/scripts/make-film.mjs",
     "format": "prettier --write \"apps/server/**/*.ts\" \"scripts/*.mjs\" \"packages/core/src/{online,protocol,powers}.ts\" \"apps/web/{app,components,game,lib,scripts,test}/**/*.{ts,tsx,css,mjs}\""
   },
   "devDependencies": {

@@ -2,7 +2,6 @@
 import * as THREE from 'three';
 
 const MOST = 700; // in one piece of the arena
-const GREENS = ['#8fe04a', '#5fbf35', '#b2ea5c', '#48a83a'].map((c) => new THREE.Color(c));
 const FLOWERS = ['#ff7eb6', '#fff1c9', '#ffd23f'].map((c) => new THREE.Color(c));
 const PEBBLES = ['#c99a68', '#f6d9a8'].map((c) => new THREE.Color(c));
 
@@ -11,6 +10,7 @@ export class Plants {
   private mesh: THREE.InstancedMesh;
   private time = { value: 0 };
   private count = 0;
+  private greens: THREE.Color[] = [];
   private spot = new THREE.Object3D();
 
   constructor(scene: THREE.Scene, pieces: number) {
@@ -31,7 +31,7 @@ export class Plants {
     };
     this.meshes = Array.from({ length: pieces }, () => {
       const mesh = new THREE.InstancedMesh(box, material, MOST);
-      mesh.setColorAt(0, GREENS[0]);
+      mesh.setColorAt(0, FLOWERS[0]);
       mesh.count = 0;
       mesh.frustumCulled = false;
       mesh.receiveShadow = true;
@@ -39,6 +39,11 @@ export class Plants {
       return mesh;
     });
     this.mesh = this.meshes[0];
+  }
+
+  /** The colours of the leaves. Without any, nothing grows here. */
+  dress(greens: string[] = []) {
+    this.greens = greens.map((c) => new THREE.Color(c));
   }
 
   update(dt: number) {
@@ -52,6 +57,7 @@ export class Plants {
   }
 
   grow(x: number, top: number, z: number, seed: number, leafy: boolean) {
+    if (this.greens.length === 0) return;
     const random = (n: number) => {
       const s = Math.sin(seed * 91.7 + n * 47.3 + x * 3.1 + z * 7.7) * 9871.13;
       return s - Math.floor(s);
@@ -70,7 +76,7 @@ export class Plants {
       const wide = leafy ? 0.46 : 0.17;
       const height = (leafy ? 0.16 : 0.2) + random(i + 30) * 0.26;
       const [px, pz] = [x + cx + (random(i) - 0.5) * 2 * wide, z + cz + (random(i + 9) - 0.5) * 2 * wide];
-      this.put(px, top, pz, 0.055, height, random(i) * 3, pick(GREENS, i + 40));
+      this.put(px, top, pz, 0.055, height, random(i) * 3, pick(this.greens, i + 40));
       if (i === 0 && random(50) < 0.4) this.put(px, top + height, pz, 0.13, 0.1, 0, pick(FLOWERS, 51));
     }
   }

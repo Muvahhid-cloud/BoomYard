@@ -43,6 +43,8 @@ export class FakePlayer {
       skin: 0,
       mode: 'quick',
       code: '',
+      bots: 'normal',
+      arena: 'yard', // the tests know where its walls are
       token: '',
       ticket: '',
     };

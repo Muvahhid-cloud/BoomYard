@@ -18,6 +18,7 @@ export type Fighter = {
   id: string;
   name: string;
   isBot: boolean;
+  /** Not in the match: nobody took this place, or the player is gone. respawn stays above 0. */ away: boolean;
   /** How good a bot is. People ignore it. */ skill: Skill;
   /** Middle of the feet */ pos: Vec3;
   vel: Vec3;

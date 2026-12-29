@@ -32,9 +32,55 @@ const click = (page, words) =>
     [...document.querySelectorAll('a, button')].find((el) => el.textContent.trim() === w).click();
   }, words);
 
+/** The page can only answer clicks when React runs, and then the 3D fighter replaces the picture */
+const awake = (page) => page.waitForFunction(() => !document.querySelector('.preview img'));
+const choose = (page, name, words) =>
+  page.evaluate(
+    (n, w) => [...document.querySelectorAll(`[name=${n}]`)].find((i) => i.parentElement.textContent === w).click(),
+    name,
+    words,
+  );
+
+test('a private room without bots waits for a friend', async () => {
+  const a = await site.visit('/private');
+  await awake(a.page);
+  await choose(a.page, 'arena', 'Pirate Bay');
+  await choose(a.page, 'room-bots', 'No bots');
+  await click(a.page, 'Make a private room');
+  await ready(a.page);
+  await a.page.waitForSelector('.alone');
+  assert.equal((await names(a.page)).length, 1);
+  await a.page.waitForFunction(() => window.boomyard.countdown === 0);
+  await wait(500);
+  await site.shot(a.page, 'online-alone');
+  assert.ok((await a.page.evaluate(() => window.boomyard.match.timeLeft)) > 179.9);
+  const code = (await text(a.page, '.room')).replace('Room ', '');
+  const b = await site.visit(`/match?room=${code}&fighter=tank`, 780, 360);
+  await ready(b.page);
+  await a.page.waitForFunction(() => !document.querySelector('.alone'));
+  assert.deepEqual([(await names(a.page)).length, (await names(b.page)).length], [2, 2]);
+  assert.equal(await b.page.evaluate(() => window.boomyard.match.arena.id), 'pirates');
+  await a.page.waitForFunction(() => window.boomyard.match.timeLeft < 179, { timeout: 15000 });
+  assert.equal(
+    await a.page.evaluate(() => [...window.boomyard.views.values()].filter((v) => v.root.visible).length <= 2),
+    true,
+    'empty places are not drawn',
+  );
+  await site.shot(a.page, 'online-no-bots');
+  await b.page.evaluate(() => window.boomyard.pause());
+  await b.page.waitForSelector('.paused');
+  await click(b.page, 'Leave');
+  await a.page.waitForSelector('.alone');
+  assert.deepEqual([...a.errors, ...b.errors], []);
+  await a.close();
+  await b.close();
+});
+
 test('two friends meet in a private room, and a refresh keeps the place', async () => {
-  const a = await site.visit('/play');
+  const a = await site.visit('/private');
   await fill(a.page, 'Your name', 'Aida');
+  await awake(a.page);
+  await choose(a.page, 'arena', 'The Yard');
   await site.shot(a.page, 'online-lobby', { fullPage: true });
   await click(a.page, 'Make a private room');
   await ready(a.page);
@@ -44,8 +90,8 @@ test('two friends meet in a private room, and a refresh keeps the place', async 
   assert.ok(a.page.url().includes(`room=${code}`));
 
   // the friend opens the invite link and picks the same fighter
-  const b = await site.visit(`/play?room=${code}`, 780, 360);
-  assert.ok((await text(b.page, '.online h2')).includes(code));
+  const b = await site.visit(`/private?room=${code}`, 780, 360);
+  assert.ok((await text(b.page, 'h1')).includes(code));
   await fill(b.page, 'Your name', 'Борис');
   await click(b.page, 'Join room');
   await ready(b.page);
@@ -114,7 +160,7 @@ test('quick match puts two strangers into the same match', async () => {
 });
 
 test('wrong codes get a clear answer', async () => {
-  const { page, errors, close } = await site.visit('/play');
+  const { page, errors, close } = await site.visit('/private');
   await fill(page, 'Room code', 'AEIO');
   await click(page, 'Join room');
   await page.waitForFunction(() => document.querySelector('#code-help').textContent.includes('four letters'));

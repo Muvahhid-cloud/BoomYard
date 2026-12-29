@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
 import type { ReactNode } from 'react';
+import { MenuSounds } from '@/components/menu-sounds';
 import './globals.css';
 
 const title = localFont({ src: '../fonts/PressStart2P.woff2', variable: '--font-title' });
@@ -54,7 +55,10 @@ export const viewport: Viewport = { themeColor: '#16120f' };
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={fonts}>
-      <body>{children}</body>
+      <body>
+        <MenuSounds />
+        {children}
+      </body>
     </html>
   );
 }

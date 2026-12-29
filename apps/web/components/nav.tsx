@@ -14,7 +14,11 @@ export function Nav() {
   const here = usePathname();
   const [player, setPlayer] = useState('');
   useEffect(() => setPlayer(accountName()), [here]);
-  const pages = [...PAGES, player ? (['/account', player] as const) : (['/login', 'Log in'] as const)];
+  const pages = [
+    ...PAGES,
+    player ? (['/account', player] as const) : (['/login', 'Log in'] as const),
+    ['/private', 'Private match'] as const,
+  ];
   return (
     <header className="nav">
       <Link href="/" className="logo">

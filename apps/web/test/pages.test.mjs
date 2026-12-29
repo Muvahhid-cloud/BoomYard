@@ -20,6 +20,8 @@ const chosen = (page) =>
 for (const [name, url] of [
   ['home', '/'],
   ['play', '/play'],
+  ['private', '/private'],
+  ['invited', '/private?room=BCDF'],
   ['ranking', '/ranking'],
   ['login', '/login'],
 ])
@@ -63,7 +65,65 @@ test('picking a fighter changes the match link, and the choice is remembered', a
   assert.equal(await link(page), '/match?fighter=moss&skin=3&bots=hard');
   await page.reload();
   await page.waitForFunction(() => document.querySelector('.you').textContent.includes('Dragon'));
-  assert.deepEqual(await chosen(page), ['MOSS', 'Dragon', 'Normal']);
+  assert.deepEqual(await chosen(page), ['MOSS', 'Dragon', 'Surprise me', 'Normal']);
+  await close();
+});
+test('the arena and the bots go into the links, and the arena is remembered', async () => {
+  const { page, errors, close } = await visit('/play');
+  const pick = (text, name) =>
+    page.evaluate(
+      (t, n) =>
+        [...document.querySelectorAll('label')]
+          .find((l) => l.textContent === t && l.querySelector(`[name=${n}]`))
+          .click(),
+      text,
+      name,
+    );
+  await page.waitForFunction(() => !document.querySelector('.preview img'));
+  assert.equal(await page.$$eval('[name=arena]', (all) => all.length), 9);
+  await pick('Moon Base', 'arena');
+  assert.match(await link(page), /&bots=normal&arena=moon$/);
+  await page.evaluate(() => document.querySelector('.nav a[href="/private"]').click());
+  await page.waitForSelector('[name=room-bots]');
+  await page.waitForFunction(
+    () => document.querySelector('[name=arena]:checked').parentElement.textContent === 'Moon Base',
+  );
+  await pick('No bots', 'room-bots');
+  assert.equal(await link(page), '/match?online=create&fighter=finn&skin=0&bots=none&arena=moon');
+  await page.reload();
+  await page.waitForFunction(
+    () => document.querySelector('[name=arena]:checked').parentElement.textContent === 'Moon Base',
+  );
+  assert.deepEqual(errors, []);
+  await close();
+});
+test('keys and buttons in the menu make sounds', async () => {
+  const { page, errors, close } = await visit('/play');
+  await page.waitForFunction(() => !document.querySelector('.preview img')); // React runs
+  // counts every sound that starts, by the kind of sound
+  await page.evaluate(() => {
+    window.sounds = 0;
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (...args) {
+      window.sounds++;
+      return start.apply(this, args);
+    };
+  });
+  const after = async (what) => {
+    const before = await page.evaluate(() => window.sounds);
+    await what();
+    await new Promise((r) => setTimeout(r, 120));
+    return (await page.evaluate(() => window.sounds)) - before;
+  };
+  assert.equal(await after(() => page.keyboard.press('g')), 1, 'any key');
+  assert.equal(await after(() => page.keyboard.press('Tab')), 1);
+  await page.focus('[name=fighter]:checked');
+  assert.equal(await after(() => page.keyboard.press('ArrowRight')), 1, 'one sound, not two');
+  const label = await page.evaluateHandle(() => [...document.querySelectorAll('.places label')][2]);
+  await label.scrollIntoView();
+  await label.hover();
+  assert.equal(await after(() => label.click()), 1, 'a click on a card sounds once');
+  assert.deepEqual(errors, []);
   await close();
 });
 test('the keyboard alone can choose a fighter', async () => {
@@ -84,6 +144,18 @@ test('a broken link still gives a working lobby', async () => {
   const { page, errors, close } = await visit('/play?fighter=%3Cscript%3E&skin=999');
   assert.match(await link(page), /fighter=finn&skin=0/);
   assert.deepEqual(errors, []);
+  await close();
+});
+test('an old invite link still opens the room', async () => {
+  const { page, close } = await visit('/play?room=BCDF');
+  assert.match(page.url(), /\/private\?room=BCDF$/);
+  assert.match(await page.$eval('h1', (h) => h.textContent), /room BCDF/);
+  await close();
+});
+test('the film has no pauses, and plays by itself', async () => {
+  const { page, close } = await visit('/');
+  await page.waitForFunction(() => document.querySelector('.film').currentTime > 0.5, { timeout: 15000 });
+  assert.equal(await page.$eval('.pause', (b) => b.textContent), 'Pause film');
   await close();
 });
 test('a wrong address shows the 404 page', async () => {

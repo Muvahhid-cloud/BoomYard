@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import type { Join, PointsNews } from '@boomyard/core';
+import type { Join, PointsNews, RoomBots, Seat } from '@boomyard/core';
 import { Connection, type Trouble } from '@/game/connection';
 import { FighterView } from '@/game/fighter-view';
 import { Game, type GameCallbacks, type GameOptions, type GameState, type Result } from '@/game/game';
@@ -21,6 +21,7 @@ declare global {
 export type MatchOptions = GameOptions & {
   /** null is a match against bots, without a server */ mode: Join['mode'] | null;
   code: string;
+  /** For a new private room */ roomBots: RoomBots;
   /** Address of the game server. null means port 3200 on the same computer as the website. */ server: string | null;
 };
 
@@ -53,18 +54,18 @@ function pointsText(news: PointsNews | null, isPrivate: boolean, isPlayer: boole
 }
 
 /** The whole match page. React draws the menus. The numbers on top of the game are changed by game/hud.ts. */
-export function MatchScreen({ fighter, skin, bots, mode, code, server }: MatchOptions) {
+export function MatchScreen({ fighter, skin, bots, arena, roomBots, mode, code, server }: MatchOptions) {
   const root = useRef<HTMLElement>(null),
     game = useRef<Game | null>(null);
   const [state, setState] = useState<GameState>('playing'),
     [results, setResults] = useState<Result[]>([]);
-  const [soundOn, setSoundOn] = useState(true),
-    [mouseSpeed, setMouseSpeed] = useState(1),
+  const [mouseSpeed, setMouseSpeed] = useState(1),
     [broken, setBroken] = useState(false);
   const [trouble, setTrouble] = useState<Trouble | null>(null),
     [linked, setLinked] = useState(true),
     [slow, setSlow] = useState(false),
     [room, setRoom] = useState(''),
+    [alone, setAlone] = useState(false),
     [copied, setCopied] = useState(false),
     [news, setNews] = useState<PointsNews | null>(null);
 
@@ -75,12 +76,11 @@ export function MatchScreen({ fighter, skin, bots, mode, code, server }: MatchOp
         setState(next);
         setResults(list);
       },
-      sound: setSoundOn,
       ready: () => setReady(true),
     };
     const start = (online?: Connection) => {
       try {
-        game.current = new Game(root.current!, { fighter, skin, bots }, callbacks, online);
+        game.current = new Game(root.current!, { fighter, skin, bots, arena }, callbacks, online);
         window.boomyard = game.current; // for our tests, and for curious people
       } catch (error) {
         console.error(error);
@@ -98,12 +98,16 @@ export function MatchScreen({ fighter, skin, bots, mode, code, server }: MatchOp
       return stop;
     }
 
+    let onlyPeople = false;
+    const count = (roster: Seat[]) => setAlone(onlyPeople && roster.filter((seat) => !seat.away).length < 2);
     const connection = new Connection(
       gameServer(server),
-      { mode, code, name: savedName(), fighter, skin },
+      { mode, code, name: savedName(), fighter, skin, bots: roomBots, arena },
       {
         match: (match, welcome) => {
           setNews(null);
+          onlyPeople = !welcome.bots;
+          count(welcome.roster);
           if (game.current) game.current.restart();
           else start(connection);
           const taken = welcome.you !== fighter && game.current;
@@ -113,7 +117,10 @@ export function MatchScreen({ fighter, skin, bots, mode, code, server }: MatchOp
           // so a refresh comes back to the same room
           history.replaceState(null, '', `/match?room=${welcome.code}&fighter=${fighter}&skin=${skin}`);
         },
-        roster: () => game.current?.dressOnline(),
+        roster: (roster) => {
+          count(roster);
+          game.current?.dressOnline();
+        },
         slow: () => setSlow(true),
         linked: setLinked,
         points: setNews,
@@ -128,11 +135,11 @@ export function MatchScreen({ fighter, skin, bots, mode, code, server }: MatchOp
       connection.leave();
       stop();
     };
-  }, [fighter, skin, bots, mode, code, server]);
+  }, [fighter, skin, bots, arena, roomBots, mode, code, server]);
 
   const copyInvite = async () => {
     try {
-      await navigator.clipboard.writeText(`${location.origin}/play?room=${room}`);
+      await navigator.clipboard.writeText(`${location.origin}/private?room=${room}`);
       setCopied(true);
     } catch {
       // not allowed: the code is on the screen, so it can still be told to a friend
@@ -147,7 +154,7 @@ export function MatchScreen({ fighter, skin, bots, mode, code, server }: MatchOp
   };
 
   const [ready, setReady] = useState(false);
-  const lobby = `/play?fighter=${fighter}&skin=${skin}`,
+  const lobby = `/${mode === 'create' || mode === 'join' ? 'private' : 'play'}?fighter=${fighter}&skin=${skin}`,
     winner = results[0];
   if (broken)
     return (
@@ -209,6 +216,11 @@ export function MatchScreen({ fighter, skin, bots, mode, code, server }: MatchOp
         <div className="left">
           <div data-hud="scores" className="scores" />
           {room && <div className="room plate">Room {room}</div>}
+          {room && alone && state !== 'over' && (
+            <div className="alone plate" role="status">
+              Waiting for a friend. The match starts when somebody joins.
+            </div>
+          )}
         </div>
         {!linked && ready && (
           <div className="offline plate" role="status">
@@ -291,9 +303,6 @@ export function MatchScreen({ fighter, skin, bots, mode, code, server }: MatchOp
             </button>
             <button className="button light" onClick={nextPicture}>
               Picture: {picture}
-            </button>
-            <button className="button light" onClick={() => game.current?.toggleSound()}>
-              {soundOn ? 'Sound: on' : 'Sound: off'}
             </button>
             {room && (
               <button className="button light" onClick={() => void copyInvite()}>

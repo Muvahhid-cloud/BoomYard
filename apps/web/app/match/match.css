@@ -158,6 +158,15 @@
     font-size: 22px;
     line-height: 1;
   }
+  .alone {
+    --c: var(--sun);
+    position: relative;
+    width: 206px;
+    margin-top: 10px;
+    padding: 11px 14px 9px;
+    font-size: 20px;
+    line-height: 1.1;
+  }
   .offline {
     --c: var(--hot);
     position: absolute;
@@ -424,11 +433,6 @@
   .powers .low i {
     animation: power-low 0.3s steps(2) infinite;
   }
-  .tag.power img {
-    width: 30px;
-    height: 30px;
-    scale: 1.15;
-  }
   .number.blocked {
     color: #8cc4ff;
   }
@@ -474,9 +478,6 @@
     box-shadow: none;
     transition: width 0.5s 0.25s;
   }
-  .tag img {
-    scale: 1.55;
-  }
   .bar.small {
     clip-path: none;
     height: 13px;
@@ -517,26 +518,26 @@
   }
   .tag .plate {
     position: relative;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 40px;
-    padding: 0 14px 0 10px;
-    font-size: 23px;
-    line-height: 1;
-    white-space: nowrap;
+    width: 62px;
+    height: 42px;
+    padding: 0;
   }
-  .tag img {
+  .tag.power .plate {
     width: 46px;
+  }
+  /* the guns have a lot of empty space around them */
+  .tag img {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    translate: -48% -52%;
+    width: 92px;
     height: auto;
+    max-width: none;
   }
-  .tag b {
-    color: var(--c);
-  }
-  .tag span {
-    color: var(--cream);
-    font-size: 20px;
-    opacity: 0.85;
+  .tag.power img {
+    width: 36px;
+    translate: -50% -50%;
   }
   .tag i {
     width: 16px;
@@ -560,18 +561,11 @@
     animation: tag-point 0.8s steps(3) infinite alternate;
   }
   .tag.far {
-    opacity: 0.82;
-  }
-  .tag.far b {
-    display: none;
+    opacity: 0.8;
   }
   .tag.far .plate {
-    height: 32px;
-    padding: 0 10px 0 8px;
-    gap: 6px;
-  }
-  .tag.far img {
-    width: 36px;
+    scale: 0.75;
+    transform-origin: 50% 100%;
   }
   .number {
     position: absolute;
@@ -880,6 +874,12 @@
       padding: 7px 11px 6px;
       font-size: 17px;
     }
+    .alone {
+      width: 138px;
+      margin-top: 5px;
+      padding: 7px 9px 6px;
+      font-size: 14px;
+    }
     .offline {
       font-size: 20px;
     }
@@ -927,16 +927,17 @@
       scale: 0.7;
     }
     .tag .plate {
+      width: 48px;
       height: 32px;
-      font-size: 18px;
-      gap: 6px;
-      padding: 0 10px 0 8px;
     }
-    .tag span {
-      font-size: 16px;
+    .tag.power .plate {
+      width: 36px;
     }
     .tag img {
-      width: 36px;
+      width: 70px;
+    }
+    .tag.power img {
+      width: 28px;
     }
     .clock {
       top: 12px;

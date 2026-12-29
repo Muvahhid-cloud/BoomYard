@@ -1,6 +1,7 @@
 // Draws the 32 x 32 pixel pictures on the blocks: paving, bricks, planks, tiles, stone, metal, leaves and crates.
 import * as THREE from 'three';
 import { COLORS } from './block-colors';
+import type { PatternName, Theme } from './themes';
 
 const SIZE = 32;
 /** Every kind has a few different pictures, so a wall never looks copied */
@@ -185,6 +186,25 @@ const grass: Pattern = (x, y, random) => {
   return { light, height: blade / 8 };
 };
 
+/** Soft and even, with a few sparkling grains */
+const snow: Pattern = (x, y, random) => {
+  const soft = (clouds(x, y, 16, random, 200) - 0.5) * 0.12 + (clouds(x, y, 8, random, 400) - 0.5) * 0.08;
+  const grain = random(x * 13 + y * 29);
+  if (grain > 0.985) return { light: 1.12, height: 1 };
+  return { light: 0.96 + soft + (grain - 0.5) * 0.03, height: 0.8 + soft };
+};
+
+const sand: Pattern = (x, y, random) => {
+  // small waves, and stones here and there
+  const wave = Math.sin((y + clouds(x, y, 16, random, 100) * 9) * 0.8) * 0.04;
+  const grain = random(x * 11 + y * 37);
+  if (grain > 0.985) return { light: 0.8, height: 1 };
+  return {
+    light: 0.97 + wave + (clouds(x, y, 8, random, 300) - 0.5) * 0.1 + (grain - 0.5) * 0.09,
+    height: 0.7 + wave * 3,
+  };
+};
+
 const rock: Pattern = (x, y, random) => {
   const { near, border, id } = cells(x, y * 1.0, 8, random);
   if (border < 0.7) return { light: 0.6, height: 0 };
@@ -228,6 +248,18 @@ export const MATERIALS: Material[] = [
   { pattern: leaves, roughness: 0.95, metalness: 0 },
   { pattern: cracks, roughness: 1, metalness: 0 },
 ];
+const BASE = MATERIALS.slice();
+const PICTURES: Record<PatternName, Material> = {
+  paving: BASE[1],
+  bricks: BASE[3],
+  planks: BASE[4],
+  glazed: BASE[5],
+  metal: BASE[8],
+  grass: BASE[11],
+  rock: BASE[12],
+  snow: { pattern: snow, roughness: 0.8, metalness: 0 },
+  sand: { pattern: sand, roughness: 0.95, metalness: 0 },
+};
 export const CRACKS = 15;
 export const BACKGROUND = { grass: 11, rock: 12, bark: 13, leaves: 14 };
 /** Grey pictures are stored darker, so that light pixels still fit */
@@ -237,22 +269,26 @@ const GREY = new THREE.Color(0.7, 0.7, 0.7);
 let made: THREE.DataArrayTexture | undefined;
 export const blockTextures = () => (made ??= drawTextures());
 
+/** Paints the blocks for another arena. Everything that already uses the pictures changes too. */
+let painted: Theme | null = null;
+export function paintBlocks(theme: Theme) {
+  if (painted === theme) return;
+  painted = theme;
+  theme.blocks.forEach((color, i) => {
+    const kind = i + 1;
+    COLORS[kind].set(color);
+    const name = theme.patterns?.[kind];
+    MATERIALS[kind] = name ? PICTURES[name] : BASE[kind];
+  });
+  if (!made) return;
+  drawKinds(made.image.data as Uint8Array, 1, theme.blocks.length);
+  made.needsUpdate = true;
+}
+
 function drawTextures(): THREE.DataArrayTexture {
   const layers = MATERIALS.length * VARIANTS;
   const data = new Uint8Array(SIZE * SIZE * 4 * layers);
-  const color = new THREE.Color();
-  let i = 0;
-  MATERIALS.forEach(({ pattern }, kind) => {
-    for (let variant = 0; variant < VARIANTS; variant++)
-      for (let y = 0; y < SIZE; y++)
-        for (let x = 0; x < SIZE; x++) {
-          const { light, height, tint } = pattern(x, y, (n) => hash(n, kind, variant));
-          color.copy(COLORS[kind] ?? GREY);
-          if (tint) color.lerp(tint, 0.7);
-          color.multiplyScalar(light).convertLinearToSRGB();
-          for (const part of [color.r, color.g, color.b, height]) data[i++] = Math.round(Math.min(1, part) * 255);
-        }
-  });
+  drawKinds(data, 0, MATERIALS.length - 1);
   const texture = new THREE.DataArrayTexture(data, SIZE, SIZE, layers);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.magFilter = THREE.NearestFilter; // sharp pixels up close
@@ -261,4 +297,19 @@ function drawTextures(): THREE.DataArrayTexture {
   texture.anisotropy = 8;
   texture.needsUpdate = true;
   return texture;
+}
+
+function drawKinds(data: Uint8Array, first: number, last: number) {
+  const color = new THREE.Color();
+  let i = first * VARIANTS * SIZE * SIZE * 4;
+  for (let kind = first; kind <= last; kind++)
+    for (let variant = 0; variant < VARIANTS; variant++)
+      for (let y = 0; y < SIZE; y++)
+        for (let x = 0; x < SIZE; x++) {
+          const { light, height, tint } = MATERIALS[kind].pattern(x, y, (n) => hash(n, kind, variant));
+          color.copy(COLORS[kind] ?? GREY);
+          if (tint) color.lerp(tint, 0.7);
+          color.multiplyScalar(light).convertLinearToSRGB();
+          for (const part of [color.r, color.g, color.b, height]) data[i++] = Math.round(Math.min(1, part) * 255);
+        }
 }

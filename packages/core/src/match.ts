@@ -1,4 +1,5 @@
-import { Arena, BARREL_SPOTS, HEART_SPOTS, MIDDLE, SIZE } from './arena.ts';
+import { Arena, MIDDLE, SIZE } from './arena.ts';
+import type { ArenaId } from './arenas.ts';
 import { thinkBot, type BotMind } from './bots.ts';
 import { moveFighter } from './movement.ts';
 import { isPower, noPowers, POWER_IDS, POWERS, type ItemId, type PowerId } from './powers.ts';
@@ -32,11 +33,11 @@ export function shoulder(f: Fighter, arena: Arena): Vec3 {
   return { x: head.x + side.x * room, y: head.y + 0.2, z: head.z + side.z * room };
 }
 
-export type Player = { id: string; name: string; isBot: boolean; skill?: Skill };
+export type Player = { id: string; name: string; isBot: boolean; skill?: Skill; away?: boolean };
 
 /** One whole match. It knows nothing about screens or networks. */
 export class Match {
-  arena = new Arena();
+  arena: Arena;
   fighters: Fighter[];
   rockets: Rocket[] = [];
   drops: Drop[] = [];
@@ -55,12 +56,13 @@ export class Match {
   private lastPower: PowerId | null = null;
   protected ids = 1;
 
-  constructor(options: { seed: number; players: Player[] }) {
+  constructor(options: { seed: number; players: Player[]; arena?: ArenaId }) {
+    this.arena = new Arena(options.arena);
     this.rng = new Rng(options.seed);
-    this.fighters = options.players.map((p) => ({ skill: 'normal' as const, ...p, pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, pitch: 0, hp: 0, score: 0, falls: 0, gun: 'boomer', ammo: Infinity, powers: noPowers(), flying: false, shots: 0, cool: 0, dashTime: 0, dashCool: 0, safe: 0, respawn: 1, grounded: false, blocked: false, lastHitBy: null, lastHitAge: 99 }));
-    for (const [x, z] of BARREL_SPOTS) for (const [X, Z] of [[x, z], [SIZE - x, SIZE - z]]) this.barrels.push({ id: this.ids++, pos: { x: X, y: this.arena.top(X, Z), z: Z }, fuse: -1, respawn: 0, litBy: null });
-    for (const [x, z] of HEART_SPOTS) for (const [X, Z] of [[x, z], [SIZE - x, SIZE - z]]) this.hearts.push({ id: this.ids++, pos: { x: X, y: this.arena.top(X, Z), z: Z }, respawn: 0 });
-    for (const f of this.fighters) this.spawn(f);
+    this.fighters = options.players.map((p) => ({ skill: 'normal' as const, away: false, ...p, pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, pitch: 0, hp: 0, score: 0, falls: 0, gun: 'boomer', ammo: Infinity, powers: noPowers(), flying: false, shots: 0, cool: 0, dashTime: 0, dashCool: 0, safe: 0, respawn: 1, grounded: false, blocked: false, lastHitBy: null, lastHitAge: 99 }));
+    for (const [x, z] of this.arena.plan.barrels) for (const [X, Z] of [[x, z], [SIZE - x, SIZE - z]]) this.barrels.push({ id: this.ids++, pos: { x: X, y: this.arena.top(X, Z), z: Z }, fuse: -1, respawn: 0, litBy: null });
+    for (const [x, z] of this.arena.plan.hearts) for (const [X, Z] of [[x, z], [SIZE - x, SIZE - z]]) this.hearts.push({ id: this.ids++, pos: { x: X, y: this.arena.top(X, Z), z: Z }, respawn: 0 });
+    for (const f of this.fighters) if (!f.away) this.spawn(f);
   }
 
   fighter(id: string | null): Fighter | undefined { return this.fighters.find((f) => f.id === id); }
@@ -84,11 +86,14 @@ export class Match {
 
   /** Best first. With the same score, fewer falls is better. */
   standings(): Fighter[] {
-    return [...this.fighters].sort((a, b) => b.score - a.score || a.falls - b.falls);
+    return this.fighters.filter((f) => !f.away).sort((a, b) => b.score - a.score || a.falls - b.falls);
   }
 
   /** A new player takes over this fighter and starts at a new place */
-  comeBack(f: Fighter): void { this.spawn(f); }
+  comeBack(f: Fighter): void { f.away = false; this.spawn(f); }
+
+  /** Takes a fighter out of the match, until comeBack() */
+  leave(f: Fighter): void { Object.assign(f, { away: true, hp: 0, respawn: 1, flying: false, powers: noPowers(), vel: { x: 0, y: 0, z: 0 } }); }
 
   giveGun(f: Fighter, gun: GunId): void { f.gun = gun; f.ammo = gunOf(gun).ammo; }
 
@@ -156,7 +161,7 @@ export class Match {
     if (winner) { winner.score++; if (winner.score >= RULES.goal) this.finish(); } else f.score = Math.max(0, f.score - 1);
   }
 
-  private finish(): void { this.over = true; this.events.push({ type: 'over', winner: this.standings()[0].id }); }
+  private finish(): void { this.over = true; this.events.push({ type: 'over', winner: (this.standings()[0] ?? this.fighters[0]).id }); }
 
   private spawn(f: Fighter): void {
     f.pos = this.findSpawn(); f.vel = { x: 0, y: 0, z: 0 }; f.hp = RULES.health; f.respawn = 0; f.safe = RULES.safeTime; f.cool = 0; f.lastHitBy = null; f.lastHitAge = 99;
@@ -165,9 +170,10 @@ export class Match {
 
   /** Tries some random places and takes the one farthest from everybody else. */
   private findSpawn(): Vec3 {
-    let best = { x: MIDDLE, y: 9, z: MIDDLE }, bestRoom = -1;
+    let best = { x: MIDDLE, y: Math.max(9, this.arena.top(MIDDLE, MIDDLE) + 0.05), z: MIDDLE }, bestRoom = -1;
+    const reach = Math.min(MIDDLE - 4, this.safeRadius - 1);
     for (let i = 0; i < 24; i++) {
-      const x = this.rng.range(4, SIZE - 4), z = this.rng.range(4, SIZE - 4), y = this.arena.top(x, z), p = { x, y: y + 0.05, z };
+      const x = MIDDLE + this.rng.range(-reach, reach), z = MIDDLE + this.rng.range(-reach, reach), y = this.arena.top(x, z), p = { x, y: y + 0.05, z };
       if (y < 1 || y > 7 || Arena.fromMiddle(x, z) > this.safeRadius - 1 || this.arena.touches(p, 0.5, 1.9)) continue;
       const room = Math.min(60, ...this.fighters.filter((f) => f.respawn === 0).map((f) => distance(f.pos, p)), ...this.barrels.filter((b) => !b.respawn).map((b) => distance(b.pos, p) * 4));
       if (room > bestRoom) { bestRoom = room; best = p; }
@@ -176,9 +182,10 @@ export class Match {
   }
 
   private stepFighter(f: Fighter, given: Input | undefined): void {
+    if (f.away) return;
     if (f.respawn > 0) { f.respawn = Math.max(0, f.respawn - TICK); if (f.respawn === 0) this.spawn(f); return; }
     let input = given ?? { ...NO_INPUT, yaw: f.yaw, pitch: f.pitch };
-    if (f.isBot) { let mind = this.minds.get(f.id); if (!mind) this.minds.set(f.id, (mind = { retarget: 0, target: null, side: 1, sideTime: 0, hop: false, stuck: 0, wait: 1, miss: { x: 0, y: 0, z: 0 } })); input = thinkBot(this, f, mind, TICK); }
+    if (f.isBot) { let mind = this.minds.get(f.id); if (!mind) this.minds.set(f.id, (mind = { retarget: 0, target: null, side: 1, sideTime: 0, hop: false, leap: false, stuck: 0, wait: 1, miss: { x: 0, y: 0, z: 0 } })); input = thinkBot(this, f, mind, TICK); }
     if (this.over) input = { ...NO_INPUT, yaw: input.yaw, pitch: input.pitch };
     this.drive(f, input, this.events);
     if (f.pos.y < RULES.fallHeight) { this.knockOut(f, null, true); return; }

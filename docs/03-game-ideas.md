@@ -13,6 +13,25 @@ They fall from the sky like the guns, with their own colour of light.
 | Double damage | Your rockets hurt twice as much for 8 seconds |
 | Magnet | Pulls guns that are close to you, for 12 seconds |
 
+## Arenas, rooms and menu sounds (done)
+
+| Arena | What is special |
+|---|---|
+| The Yard | The first one |
+| Frost Keep | Slippery ice |
+| Fire Mountain | Lava between the middle and the ring around it |
+| Sky Islands | Gaps to jump over, and planks high in the air |
+| Moon Base | Half the gravity |
+| Lost Temple | A pyramid to climb, with a way through it |
+| Neon City | Roofs with planks between them |
+| Pirate Bay | Two ships next to an island |
+
+- The plans are in `packages/core/src/arenas.ts`, and the looks are in `apps/web/game/themes.ts`.
+- You pick the arena for bot matches and private rooms. Quick matches use a random one.
+- The maker of a private room chooses the bots: none, easy, normal or hard. Without bots, the match waits for a friend.
+- Private rooms have their own page, `/private`. The sound is always on.
+- `npm run film` films the trailer in the Yard, one picture at a time, so it is smooth on every computer.
+
 ## 2. Things to use in the arena
 
 - **Jump pads** throw you high in a fixed direction.

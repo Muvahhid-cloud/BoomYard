@@ -4,6 +4,7 @@ import { Arena, HEIGHT, MIDDLE, SIZE, type Vec3 } from '@boomyard/core';
 import { COLORS, LEAVES, PAVING } from './block-colors';
 import { blockTextures, CRACKS, MATERIALS, VARIANTS } from './block-textures';
 import { Plants } from './plants';
+import type { Theme } from './themes';
 // normal, and the two directions along the face
 const FACES = [
   [
@@ -59,6 +60,7 @@ export class ArenaView {
   private pieces: THREE.Mesh[] = [];
   private changed = new Set<number>();
   private plants: Plants;
+  /** How strongly every kind of block shines by itself */ private glow = { value: new Array<number>(16).fill(0) };
 
   constructor(scene: THREE.Scene) {
     this.plants = new Plants(scene, PIECES * PIECES);
@@ -66,6 +68,7 @@ export class ArenaView {
     m.onBeforeCompile = (s) => {
       s.uniforms.uEdge = this.edge;
       s.uniforms.uBlink = this.blink;
+      s.uniforms.uGlow = this.glow;
       s.uniforms.uBlocks = { value: blockTextures() };
       s.vertexShader = s.vertexShader
         .replace(
@@ -80,7 +83,7 @@ export class ArenaView {
         .replace(
           '#include <common>',
           `#include <common>
-          uniform sampler2DArray uBlocks; uniform float uEdge, uBlink;
+          uniform sampler2DArray uBlocks; uniform float uEdge, uBlink, uGlow[16];
           varying vec3 vU, vV, vT, vW; varying vec4 vK;
           // 1 when this side of the block is open, so its edge catches the light
           float open(float bit) { return step(0.5, mod(floor(floor(vK.y + 0.5) / bit), 2.0)); }`,
@@ -108,6 +111,11 @@ export class ArenaView {
           '#include <roughnessmap_fragment>',
           'float roughnessFactor = mix(vK.z, min(1.0, vK.z + 0.35), 1.0 - block.a);',
         )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+          totalEmissiveRadiance += diffuseColor.rgb * uGlow[int(layer / ${VARIANTS}.0)] * (0.6 + 0.4 * block.a);`,
+        )
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vK.w;')
         .replace(
           '#include <normal_fragment_maps>',
@@ -133,6 +141,12 @@ export class ArenaView {
       this.pieces.push(mesh);
       scene.add(mesh);
     }
+  }
+
+  /** Call it before the first match in another arena */
+  dress(theme: Theme) {
+    this.glow.value = this.glow.value.map((_, kind) => theme.glow?.[kind] ?? 0);
+    this.plants.dress(theme.greens);
   }
 
   update(dt: number) {

@@ -6,7 +6,7 @@ export const MOVE = { run: 8.6, dash: 20, dashTime: 0.17, dashWait: 1.4, dashKic
 
 /** Moves one fighter for one tick: running, dashing, jumping, falling and bumping into blocks. */
 export function moveFighter(f: Fighter, input: Input, arena: Arena, dt: number, events: GameEvent[]): void {
-  const { halfWidth: w, height: h } = BODY, p = f.pos, v = f.vel, sin = Math.sin(f.yaw), cos = Math.cos(f.yaw);
+  const { halfWidth: w, height: h } = BODY, p = f.pos, v = f.vel, sin = Math.sin(f.yaw), cos = Math.cos(f.yaw), { gravity: weight = 1, grip = 1 } = arena.plan, gravity = MOVE.gravity * weight;
   let wx = -sin * input.forward + cos * input.right, wz = -cos * input.forward - sin * input.right;
   const length = Math.hypot(wx, wz); if (length > 1) { wx /= length; wz /= length; }
 
@@ -15,7 +15,7 @@ export function moveFighter(f: Fighter, input: Input, arena: Arena, dt: number, 
 
   if (f.grounded || length > 0) {
     const speed = f.dashTime > 0 ? MOVE.dash : MOVE.run, dx = wx * speed - v.x, dz = wz * speed - v.z, change = Math.hypot(dx, dz);
-    const share = change > 0 ? Math.min(1, ((f.grounded ? MOVE.groundPull : MOVE.airPull) * dt) / change) : 0;
+    const share = change > 0 ? Math.min(1, ((f.grounded ? MOVE.groundPull * grip : MOVE.airPull) * dt) / change) : 0;
     v.x += dx * share; v.z += dz * share;
   }
   if (input.jump && f.grounded) { v.y = MOVE.jump; f.grounded = false; events.push({ type: 'jumped', id: f.id }); }
@@ -23,10 +23,10 @@ export function moveFighter(f: Fighter, input: Input, arena: Arena, dt: number, 
   const jump = input.jump && !f.grounded && f.powers.jetpack > 0 && v.y < MOVE.jetSpeed;
   f.flying = jump && p.y < MOVE.jetTop;
   if (f.flying) {
-    f.powers.jetpack = Math.max(0, f.powers.jetpack - dt); v.y = Math.min(MOVE.jetSpeed + MOVE.gravity * dt, v.y + MOVE.jetPush * dt);
+    f.powers.jetpack = Math.max(0, f.powers.jetpack - dt); v.y = Math.min(MOVE.jetSpeed + gravity * dt, v.y + MOVE.jetPush * dt);
     if (f.powers.jetpack === 0) events.push({ type: 'powerEnded', power: 'jetpack', id: f.id });
   }
-  v.y = Math.max(-MOVE.maxFall, v.y - MOVE.gravity * dt);
+  v.y = Math.max(-MOVE.maxFall, v.y - gravity * dt);
 
   // Fast bodies move in small pieces, so they can never skip through a wall.
   const pieces = Math.max(1, Math.ceil((Math.hypot(v.x, v.y, v.z) * dt) / 0.4)), part = dt / pieces;

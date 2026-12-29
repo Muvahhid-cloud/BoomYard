@@ -73,7 +73,8 @@ export class OnlineMatch extends Match {
   private goneRockets = new Set<number>();
 
   constructor(welcome: Welcome, send: (text: string) => void, sequence = 0) {
-    super({ seed: 1, players: welcome.roster.map(({ id, name }) => ({ id, name, isBot: false })) });
+    const players = welcome.roster.map(({ id, name, away }) => ({ id, name, isBot: false, away }));
+    super({ seed: 1, players, arena: welcome.arena });
     this.send = send;
     this.sequence = sequence;
     this.events = [];
@@ -93,6 +94,7 @@ export class OnlineMatch extends Match {
     for (const seat of roster) {
       const fighter = this.fighter(seat.id);
       if (fighter) fighter.name = seat.id === this.me.id ? 'YOU' : seat.name;
+      if (fighter && fighter !== this.me) fighter.away = seat.away;
       this.skins.set(seat.id, seat.skin);
     }
   }

@@ -66,12 +66,12 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
     verifyClient: ({ origin }: { origin: string }) => origins.length === 0 || origins.includes(origin),
   });
 
-  function openRoom(isOpen: boolean): Room | null {
+  function openRoom(isOpen: boolean, wish?: Join): Room | null {
     if (rooms.size >= mostRooms) return null;
     let code = '';
     do code = Array.from({ length: 4 }, () => CODE_LETTERS[randomInt(CODE_LETTERS.length)]).join('');
     while (rooms.has(code));
-    const room = new Room(code, isOpen, report);
+    const room = new Room(code, isOpen, report, wish);
     rooms.set(code, room);
     return room;
   }
@@ -82,7 +82,7 @@ export async function startServer(options: ServerOptions): Promise<GameServer> {
     // an old place counts, but not when somebody asks for a different room
     if (mine && join.mode !== 'create' && (join.mode === 'quick' || mine.code === join.code)) return mine;
     if (join.mode === 'join') return rooms.get(join.code) ?? 'no-room';
-    if (join.mode === 'create') return openRoom(false) ?? 'busy';
+    if (join.mode === 'create') return openRoom(false, join) ?? 'busy';
     const free = [...rooms.values()].filter((room) => room.open && !room.full);
     return free.sort((a, b) => b.people - a.people)[0] ?? openRoom(true) ?? 'busy';
   }

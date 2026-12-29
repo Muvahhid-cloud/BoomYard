@@ -8,7 +8,6 @@ const BASS = [40, 40, 52, 40, 43, 43, 55, 43, 45, 45, 57, 45, 38, 38, 50, 47],
   ];
 type Wave = OscillatorType;
 class Sound {
-  on = true;
   ready = false;
   private c!: AudioContext;
   private main!: GainNode;
@@ -22,6 +21,7 @@ class Sound {
     if (!this.c) {
       const c = (this.c = new AudioContext());
       this.main = c.createGain();
+      this.main.gain.value = 0.55;
       this.main.connect(c.destination);
       this.out = c.createDynamicsCompressor();
       this.out.connect(this.main);
@@ -35,11 +35,6 @@ class Sound {
     }
     this.c.resume();
     this.ready = true;
-    this.set(this.on);
-  }
-  set(on: boolean) {
-    this.on = on;
-    if (this.c) this.main.gain.setTargetAtTime(on ? 0.55 : 0, this.c.currentTime, 0.02);
   }
   private noise(
     f0: number,
@@ -189,6 +184,31 @@ class Sound {
   }
   go() {
     this.tone(880, 1760, 0.35, 0.16);
+  }
+  // The menus. Every key has its own pitch, so typing sounds a bit like music.
+  menuKey(step = [0, 2, 4, 7, 9][Math.floor(R() * 5)]) {
+    this.tone(N(79 + step), N(79 + step), 0.05, 0.07);
+    this.noise(5200, 2600, 0.025, 0.06, this.out, undefined, 'highpass');
+  }
+  menuMove() {
+    this.tone(N(76), N(81), 0.06, 0.08);
+  }
+  menuHover() {
+    this.tone(N(88), N(88), 0.03, 0.022, 'triangle');
+  }
+  menuPick() {
+    this.tone(N(72), N(79), 0.08, 0.1);
+    this.noise(1800, 500, 0.05, 0.1);
+  }
+  menuBack() {
+    this.tone(N(74), N(62), 0.13, 0.1);
+  }
+  menuGo() {
+    if (!this.ready) return;
+    this.noise(1500, 120, 0.16, 0.24);
+    [67, 74, 79].forEach((note, i) =>
+      this.tone(N(note), N(note), 0.09, 0.1, 'square', this.out, this.c.currentTime + i * 0.05),
+    );
   }
   beep() {
     this.tone(880, 880, 0.07, 0.12);

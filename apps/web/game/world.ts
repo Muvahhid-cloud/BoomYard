@@ -1,7 +1,9 @@
 // Everything around the arena: sky, sun, clouds, floating islands and a balloon.
 import * as THREE from 'three';
 import { BACKGROUND, blockTextures, VARIANTS } from './block-textures';
-import { Arena, MIDDLE, SIZE } from '@boomyard/core';
+import { Arena, MIDDLE, SIZE, type ArenaId } from '@boomyard/core';
+import { THEMES, type Theme } from './themes';
+import { makeWeather } from './weather';
 /** x, y, z, size, colour, and the pixel picture on it if it has one */
 export type Cube = [number, number, number, number, string, number?];
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
@@ -70,10 +72,70 @@ const water = new THREE.ShaderMaterial({
       #include <colorspace_fragment>
     }`,
 });
+/** A sea of big pixels: water, or lava that shines */
+const sea = new THREE.Mesh(
+  new THREE.CircleGeometry(310, 48).rotateX(-Math.PI / 2),
+  new THREE.ShaderMaterial({
+    uniforms: {
+      time: falling,
+      low: { value: new THREE.Color() },
+      high: { value: new THREE.Color() },
+      far: { value: new THREE.Color() },
+      glow: { value: 0 },
+    },
+    vertexShader:
+      'varying vec3 at; void main() { at = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `varying vec3 at; uniform float time, glow; uniform vec3 low, high, far;
+      float hash(vec2 q) { return fract(sin(dot(q, vec2(41.3, 289.1))) * 43758.5); }
+      float noise(vec2 q) { vec2 i = floor(q), f = fract(q); f *= f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.0), f.x), f.y); }
+      void main() {
+        vec2 p = floor(at.xz * 1.6) / 1.6;
+        float slow = time * mix(0.55, 0.22, step(0.01, glow));
+        float n = noise(p * 0.16 + slow * 0.5) * 0.6 + noise(p * 0.42 - vec2(slow, slow * 0.6)) * 0.4;
+        n = floor(n * 7.0) / 7.0;
+        float line = smoothstep(0.52, 0.6, n) ;
+        vec3 c = mix(low, high, line * 0.75 + n * 0.25);
+        if (glow > 0.0) c = mix(c * 0.35, c * glow, smoothstep(0.35, 0.62, n));
+        else if (n > 0.71) c = mix(c, vec3(1.0), 0.65);
+        c = mix(c, far, smoothstep(60.0, 270.0, length(at.xz)));
+        gl_FragColor = vec4(c, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  }),
+);
+
+/** How far every place is from the end of the ground, in blocks. The rock below gets deeper with it. */
+function inland(arena: Arena) {
+  const far = new Uint8Array(SIZE * SIZE);
+  let edge: number[] = [];
+  for (let i = 0; i < far.length; i++) {
+    const [x, z] = [i % SIZE, Math.floor(i / SIZE)];
+    if (arena.isLand(x, z)) far[i] = 255;
+    else edge.push(i);
+  }
+  for (let d = 1; edge.length > 0; d++) {
+    const next: number[] = [];
+    for (const i of edge)
+      for (const n of [i % SIZE ? i - 1 : -1, (i + 1) % SIZE ? i + 1 : -1, i - SIZE, i + SIZE])
+        if (n >= 0 && n < far.length && far[n] === 255) {
+          far[n] = d;
+          next.push(n);
+        }
+    edge = next;
+  }
+  return far;
+}
+
+const skyColors = () => Array.from({ length: 5 }, () => new THREE.Color());
+
+/** The light and the sky stay. dress() builds everything else again for another arena. */
 export function buildWorld(scene: THREE.Scene) {
-  scene.fog = new THREE.Fog('#ffb765', 70, 260);
-  scene.add(new THREE.HemisphereLight('#c9d4ff', '#e58f78', 1.35));
-  const sun = new THREE.DirectionalLight('#ffe2b0', 3.7);
+  const fog = (scene.fog = new THREE.Fog('#ffffff', 70, 260));
+  const light = new THREE.HemisphereLight();
+  scene.add(light);
+  const sun = new THREE.DirectionalLight();
   sun.position.set(MIDDLE + 34, 46, MIDDLE + 20);
   sun.target.position.set(MIDDLE, 0, MIDDLE);
   sun.castShadow = true;
@@ -83,15 +145,23 @@ export function buildWorld(scene: THREE.Scene) {
   sun.shadow.normalBias = 0.04;
   sun.shadow.radius = 2.5;
   scene.add(sun, sun.target);
+  const paint = {
+    sky: { value: skyColors() },
+    disc: { value: new THREE.Color() },
+    wisp: { value: new THREE.Color() },
+    wisps: { value: 0 },
+    stars: { value: 0 },
+  };
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(320, 32, 20),
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
+      uniforms: paint,
       vertexShader:
         'varying vec3 p;void main(){p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader: `varying vec3 p;
+      fragmentShader: `varying vec3 p; uniform vec3 sky[5], disc, wisp; uniform float wisps, stars;
           float hash(vec2 q) { return fract(sin(dot(q, vec2(41.3, 289.1))) * 43758.5); }
           float noise(vec2 q) { vec2 i = floor(q), f = fract(q); f *= f * (3.0 - 2.0 * f);
             return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.0), f.x), f.y); }
@@ -100,21 +170,22 @@ export function buildWorld(scene: THREE.Scene) {
             // big sky pixels, mixed like in old games instead of hard stripes
             vec2 cell = floor(vec2(atan(d.z, d.x) * 90.0, d.y * 110.0));
             float h = (cell.y + 0.5 + (hash(cell) - 0.5) * 1.6) / 110.0;
-            vec3 c = mix(vec3(0.62, 0.2, 0.24), vec3(1.0, 0.5, 0.2), smoothstep(-0.75, -0.08, h));
-            c = mix(c, vec3(1.0, 0.72, 0.36), smoothstep(-0.12, 0.03, h));
-            c = mix(c, vec3(0.3, 0.66, 0.72), smoothstep(0.02, 0.26, h));
-            c = mix(c, vec3(0.04, 0.24, 0.5), smoothstep(0.2, 0.85, h));
+            vec3 c = mix(sky[0], sky[1], smoothstep(-0.75, -0.08, h));
+            c = mix(c, sky[2], smoothstep(-0.12, 0.03, h));
+            c = mix(c, sky[3], smoothstep(0.02, 0.26, h));
+            c = mix(c, sky[4], smoothstep(0.2, 0.85, h));
+            if (hash(vec2(hash(cell), hash(cell.yx + 3.7))) > 0.995) c += stars * (0.5 + hash(cell) * 1.4) * smoothstep(-0.25, 0.25, h);
             // thin high clouds
             vec2 w = d.xz / (abs(d.y) + 0.16);
             w = floor(w * 60.0) / 60.0;
-            float wisp = noise(w * vec2(1.3, 2.6)) * 0.5 + noise(w * vec2(4.0, 7.0)) * 0.3 + noise(w * vec2(11.0, 15.0)) * 0.2;
-            c = mix(c, vec3(1.0, 0.86, 0.7), smoothstep(0.52, 0.8, wisp) * smoothstep(0.05, 0.3, d.y) * 0.45);
+            float thin = noise(w * vec2(1.3, 2.6)) * 0.5 + noise(w * vec2(4.0, 7.0)) * 0.3 + noise(w * vec2(11.0, 15.0)) * 0.2;
+            c = mix(c, wisp, smoothstep(0.52, 0.8, thin) * smoothstep(0.05, 0.3, d.y) * wisps);
             vec3 s = normalize(vec3(34., 17., 20.)), r = normalize(cross(vec3(0, 1, 0), s)), u = cross(s, r);
             if (dot(d, s) > 0.0) {
               vec2 q = floor(vec2(dot(d, r), dot(d, u)) * 90.0) / 90.0;
               float m = max(abs(q.x), abs(q.y)), o = length(q);
-              c = mix(c, vec3(1.0, 0.84, 0.46), 0.65 * (1.0 - smoothstep(0.08, 0.5, o)));
-              if (m < 0.105 && abs(q.x) + abs(q.y) < 0.165) c = vec3(2.6, 2.1, 1.2);
+              c = mix(c, disc * vec3(1.0, 0.9, 0.7), 0.65 * (1.0 - smoothstep(0.08, 0.5, o)));
+              if (m < 0.105 && abs(q.x) + abs(q.y) < 0.165) c = disc * 2.4;
             }
             gl_FragColor = vec4(c, 1.0);
             #include <tonemapping_fragment>
@@ -132,12 +203,43 @@ export function buildWorld(scene: THREE.Scene) {
     maker.dispose();
     return texture;
   };
+  let scenery: ReturnType<typeof buildScenery> | null = null;
+  /** Changes the whole place around the arena */
+  const dress = (id: ArenaId) => {
+    const theme = THEMES[id];
+    scenery?.dispose();
+    fog.color.set(theme.fog.color);
+    [fog.near, fog.far] = [theme.fog.near, theme.fog.far];
+    light.color.set(theme.light.above);
+    light.groundColor.set(theme.light.below);
+    light.intensity = theme.light.power;
+    sun.color.set(theme.sun.color);
+    sun.intensity = theme.sun.power;
+    paint.sky.value.forEach((color, i) => color.set(theme.sky[i]));
+    paint.disc.value.set(theme.sun.disc);
+    paint.wisp.value.set(theme.wisp ?? '#ffeedb');
+    paint.wisps.value = theme.wisps;
+    paint.stars.value = theme.stars;
+    scenery = buildScenery(id, theme);
+    scene.add(scenery.group);
+  };
+  return {
+    dress,
+    reflections,
+    update: (t: number, dt: number) => scenery?.update(t, dt),
+    rockEdge: (radius: number) => scenery?.rockEdge(radius) ?? [],
+  };
+}
+
+/** Clouds, rock, islands, sea, weather and the balloon of one arena */
+function buildScenery(id: ArenaId, theme: Theme) {
+  const group = new THREE.Group();
   const clouds = new THREE.Group(),
     puff: Cube[] = [];
   // heaps with a flat bottom: big cubes in the middle, small ones at the ends
-  for (let i = 0; i < 34; i++) {
+  for (let i = 0; i < 34 && theme.clouds; i++) {
     const a = rnd(0, 6.28),
-      low = i < 20,
+      low = i < 20 && !theme.sea,
       r = low ? rnd(60, 190) : rnd(100, 200),
       y = low ? rnd(-52, -26) : rnd(16, 62),
       long = rnd(12, 24),
@@ -151,41 +253,48 @@ export function buildWorld(scene: THREE.Scene) {
         y + size * rnd(0.35, 0.6),
         z + Math.cos(a) * along * long,
         size,
-        '#fff6e8',
+        theme.clouds.color,
       ]);
     }
   }
-  const pm = blocks(puff, 1);
-  pm.material.emissive.set('#ff9b52');
-  pm.material.emissiveIntensity = 0.12;
-  pm.frustumCulled = false;
-  clouds.add(pm);
+  if (theme.clouds) {
+    const pm = blocks(puff, 1);
+    pm.material.emissive.set(theme.clouds.glow);
+    pm.material.emissiveIntensity = 0.12;
+    pm.frustumCulled = false;
+    clouds.add(pm);
+  }
   clouds.position.set(MIDDLE, 0, MIDDLE);
-  scene.add(clouds);
+  group.add(clouds);
   // the rock under the arena
   const rock: Cube[] = [];
+  const arena = new Arena(id);
+  const depth = inland(arena);
   for (let y = 1; y < 15; y++)
     for (let x = 0; x < SIZE; x += 2)
       for (let z = 0; z < SIZE; z += 2) {
         const r = Math.hypot(x + 1 - MIDDLE, z + 1 - MIDDLE),
-          lim = 28 * Math.pow(1 - y / 15, 0.7) + Math.sin(x * 1.7 + z * 0.9 + y) * 2;
-        if (r < lim && Arena.isLand(x, z) && Arena.isLand(x + 1, z + 1))
-          rock.push([
-            x + 1,
-            -y * 2 + 1,
-            z + 1,
-            2,
-            y < 2
-              ? '#79c43c'
-              : y < 4
-                ? '#b0623f'
-                : ['#6a3f52', '#7d4c58', '#8a5a5e', '#5b3549'][(x * 3 + z * 5 + y * 7) % 4],
-            y < 2 ? BACKGROUND.grass : BACKGROUND.rock,
-          ]);
+          wave = Math.sin(x * 1.7 + z * 0.9 + y) * 2,
+          lim = 28 * Math.pow(1 - y / 15, 0.7) + wave;
+        // the Yard is one big cone. Other arenas can be many islands, and each one gets its own.
+        const inside = id === 'yard' ? r < lim : y < 2 + depth[x + z * SIZE] * 0.85 + wave * 0.5;
+        if (inside && arena.isLand(x, z) && arena.isLand(x + 1, z + 1))
+          rock.push(
+            theme.hull && arena.blocks[Arena.index(x, 0, z)] === 4
+              ? [x + 1, -y * 2 + 1, z + 1, 2, theme.hull, BACKGROUND.bark]
+              : [
+                  x + 1,
+                  -y * 2 + 1,
+                  z + 1,
+                  2,
+                  y < 2 ? theme.rock.top : y < 4 ? theme.rock.earth : theme.rock.deep[(x * 3 + z * 5 + y * 7) % 4],
+                  y < 2 ? BACKGROUND.grass : BACKGROUND.rock,
+                ],
+          );
       }
   const rm = blocks(rock);
   rm.frustumCulled = false;
-  scene.add(rm);
+  group.add(rm);
   let cut = 99;
   // hides the rock outside a square, and says which pieces went, so they can fall
   const rockEdge = (radius: number) => {
@@ -204,7 +313,7 @@ export function buildWorld(scene: THREE.Scene) {
   };
   // small islands with trees
   const isles: THREE.Group[] = [];
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 9 && theme.isles; i++) {
     const l: Cube[] = [],
       R = rnd(4, 8),
       a = (i / 9) * 6.28 + rnd(-0.2, 0.2),
@@ -221,15 +330,16 @@ export function buildWorld(scene: THREE.Scene) {
               -y * s,
               z * s,
               s,
-              y === 0 ? '#7ccc3c' : y === 1 ? '#b0623f' : '#7a4a56',
+              y === 0 ? theme.isles.top : y === 1 ? theme.rock.earth : theme.rock.deep[0],
               y === 0 ? BACKGROUND.grass : BACKGROUND.rock,
             ]);
         }
-    for (let t = 0; t < 3; t++) {
+    const { trees } = theme.isles;
+    for (let t = 0; t < 3 && trees.length > 0; t++) {
       const x = Math.round(rnd(-R / 2, R / 2)) * s,
         z = Math.round(rnd(-R / 2, R / 2)) * s,
         h = 3 + ((Math.random() * 3) | 0),
-        k = ['#2c9a5b', '#ff7a3c', '#ff5f8f'][(i + t) % 3];
+        k = trees[(i + t) % trees.length];
       const thin = s * 0.62;
       for (let y = 0; y * thin < h * s; y++)
         l.push([x, s * 0.5 + (y + 0.5) * thin, z, thin, '#8a5a40', BACKGROUND.bark]);
@@ -246,7 +356,7 @@ export function buildWorld(scene: THREE.Scene) {
     const m = blocks(l),
       g = new THREE.Group();
     g.add(m);
-    if (i % 2 === 0) {
+    if (i % 2 === 0 && theme.isles.water) {
       const fall = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 24), water);
       // on the side that faces the arena
       const edge = (Math.floor(R) + 0.35) * s;
@@ -254,9 +364,13 @@ export function buildWorld(scene: THREE.Scene) {
       fall.rotation.y = -a - Math.PI / 2;
       g.add(fall);
     }
-    g.position.set(MIDDLE + Math.cos(a) * d, rnd(-16, 12), MIDDLE + Math.sin(a) * d);
+    g.position.set(
+      MIDDLE + Math.cos(a) * d,
+      theme.sea ? theme.sea.y + rnd(0.5, 2) : rnd(-16, 12),
+      MIDDLE + Math.sin(a) * d,
+    );
     g.userData.y = g.position.y;
-    scene.add(g);
+    group.add(g);
     isles.push(g);
   }
   const bl: Cube[] = [];
@@ -283,7 +397,18 @@ export function buildWorld(scene: THREE.Scene) {
   const balloon = blocks(bl);
   balloon.frustumCulled = false;
   balloon.scale.setScalar(1.5);
-  scene.add(balloon);
+  balloon.visible = theme.balloon;
+  group.add(balloon);
+  if (theme.sea) {
+    const { low, high, far, glow } = sea.material.uniforms;
+    low.value.set(theme.sea.low);
+    high.value.set(theme.sea.high);
+    far.value.set(theme.fog.color);
+    glow.value = theme.sea.glow;
+    sea.position.set(MIDDLE, theme.sea.y, MIDDLE);
+    group.add(sea);
+  }
+  if (theme.weather) group.add(makeWeather(theme.weather, falling));
   const update = (t: number, dt: number) => {
     falling.value += dt;
     clouds.rotation.y += dt * 0.006;
@@ -292,5 +417,15 @@ export function buildWorld(scene: THREE.Scene) {
     balloon.position.set(MIDDLE + Math.cos(a) * 58, 22 + Math.sin(t * 0.5) * 1.5, MIDDLE + Math.sin(a) * 58);
     balloon.rotation.y = t * 0.08;
   };
-  return { update, rockEdge, reflections };
+  const dispose = () => {
+    group.removeFromParent();
+    group.remove(sea); // shared by all arenas
+    group.traverse((thing) => {
+      if (!(thing instanceof THREE.Mesh)) return;
+      if (thing.geometry !== box) thing.geometry.dispose();
+      if (thing.material !== water) (thing.material as THREE.Material).dispose();
+      if (thing instanceof THREE.InstancedMesh) thing.dispose();
+    });
+  };
+  return { group, update, rockEdge, dispose };
 }

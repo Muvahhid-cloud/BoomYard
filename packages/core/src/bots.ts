@@ -4,7 +4,7 @@ import { isPower, POWERS } from './powers.ts';
 import type { Drop, Fighter, Input, Skill, Vec3 } from './types.ts';
 import { gunOf } from './weapons.ts';
 
-export type BotMind = { retarget: number; target: string | null; side: number; sideTime: number; hop: boolean; stuck: number; wait: number; miss: Vec3 };
+export type BotMind = { retarget: number; target: string | null; side: number; sideTime: number; hop: boolean; /** Jumping over a gap right now */ leap: boolean; stuck: number; wait: number; miss: Vec3 };
 
 /** What makes a bot better: steadier aim, faster turning, less waiting, and noticing rockets. */
 export const SKILLS: Record<Skill, { miss: number; turn: number; wait: number; dodge: number }> = {
@@ -41,9 +41,27 @@ export function thinkBot(match: Match, f: Fighter, mind: BotMind, dt: number): I
     if (r.owner === f.id || d > 10 || (dx * r.vel.x + dz * r.vel.z) / (d * v || 1) < 0.9) continue;
     wx = (-r.vel.z / v) * mind.side; wz = (r.vel.x / v) * mind.side; input.dash = true; break;
   }
-  const nx = p.x + wx * 1.8, nz = p.z + wz * 1.8;
-  if (arena.top(nx, nz) < 0 || Arena.fromMiddle(nx, nz) > match.safeRadius - 0.6) { wx = MIDDLE - p.x; wz = MIDDLE - p.z; l = Math.hypot(wx, wz) || 1; wx /= l; wz /= l; mind.side *= -1; input.dash = false; }
-  input.jump = f.blocked || mind.hop; mind.hop = false;
+  // Stay on the ground. A small gap with ground behind it is worth a jump. Otherwise take the closest way that is safe.
+  const safe = (x: number, z: number, far: number) => arena.top(p.x + x * far, p.z + z * far) > 0 && Arena.fromMiddle(p.x + x * far, p.z + z * far) < match.safeRadius - 0.6;
+  const slide = arena.plan.grip ? 1.6 : 0, near = 1.8 + slide;
+  if (f.grounded) mind.leap = false;
+  const under = arena.top(p.x, p.z) > 0;
+  if (f.grounded || (under && !mind.leap)) {
+    if (!safe(wx, wz, near) || !safe(wx, wz, 0.9)) {
+      if (f.grounded && !slide && safe(wx, wz, 4.8) && safe(wx, wz, 5.8) && safe(wx, wz, 6.8)) { mind.leap = !safe(wx, wz, 0.8); input.dash = false; }
+      else {
+        const [ox, oz] = [wx, wz]; let found = false; mind.side *= -1; input.dash = false;
+        for (let i = 1; i < 12 && !found; i++) { const a = Math.ceil(i / 2) * 0.52 * (i % 2 ? mind.side : -mind.side), c = Math.cos(a), s = Math.sin(a); wx = ox * c + oz * s; wz = oz * c - ox * s; found = safe(wx, wz, near) && safe(wx, wz, 0.9); }
+        if (!found) { wx = MIDDLE - p.x; wz = MIDDLE - p.z; l = Math.hypot(wx, wz) || 1; wx /= l; wz /= l; }
+      }
+    } else if (!safe(wx, wz, 3) || !safe(wx, wz, 5)) { input.dash = false; mind.hop = false; }
+  } else if (!under && !safe(wx, wz, 2) && !(mind.leap && safe(wx, wz, 4))) {
+    // over a hole: steer to the closest ground
+    let best = 99, [ox, oz] = [MIDDLE - p.x, MIDDLE - p.z];
+    for (let i = 0; i < 16; i++) for (let far = 1; far < Math.min(best, 8); far++) { const [x, z] = [Math.cos(i * 0.393), Math.sin(i * 0.393)]; if (safe(x, z, far)) { best = far; [ox, oz] = [x, z]; } }
+    l = Math.hypot(ox, oz) || 1; wx = ox / l; wz = oz / l; input.dash = best < 8 && best > 2;
+  }
+  input.jump = f.blocked || mind.hop || (mind.leap && f.grounded); mind.hop = false;
   // With a jetpack: save yourself when falling, or shoot from above.
   if (f.powers.jetpack > 0) { const ground = arena.top(p.x, p.z); if (ground < 0 || (far > 6 && mind.side > 0 && p.y - ground < 4)) input.jump = true; }
   mind.stuck = f.blocked ? mind.stuck + dt : 0; if (mind.stuck > 0.9) { mind.stuck = 0; mind.side *= -1; }

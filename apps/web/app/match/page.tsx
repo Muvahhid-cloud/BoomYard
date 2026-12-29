@@ -1,4 +1,4 @@
-import { cleanCode, safeChoice, SKILLS, type Skill } from '@boomyard/core';
+import { cleanArena, cleanBots, cleanCode, safeChoice, SKILLS, type Skill } from '@boomyard/core';
 import type { Metadata, Viewport } from 'next';
 import { MatchLoader } from './match-loader';
 
@@ -12,13 +12,15 @@ export default async function MatchPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const { fighter, skin, bots, online, room } = await searchParams;
+  const { fighter, skin, bots, arena, online, room } = await searchParams;
   const skill = typeof bots === 'string' && Object.hasOwn(SKILLS, bots) ? (bots as Skill) : 'normal';
   const mode = room !== undefined ? 'join' : online === 'create' ? 'create' : online === 'quick' ? 'quick' : null;
   return (
     <MatchLoader
       {...safeChoice(fighter, skin)}
       bots={skill}
+      roomBots={cleanBots(bots)}
+      arena={cleanArena(arena)}
       mode={mode}
       code={cleanCode(room)}
       server={process.env.GAME_SERVER ?? null}

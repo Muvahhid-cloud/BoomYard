@@ -26,7 +26,6 @@ export default function Home() {
             <br />
             YARD
           </h1>
-          <p>Rockets only. Guns fall from the sky. Anything you hit falls apart.</p>
           <div className="row">
             <Link className="button" href="/play">
               Play now

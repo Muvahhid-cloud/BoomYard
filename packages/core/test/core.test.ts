@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Arena, DROP_GUNS, GUNS, POWERS, POWER_IDS, isPower, Match, NO_INPUT, RULES, SIZE, TICK, safeChoice, titleFor, type Fighter, type GameEvent, type GunId, type Input } from '../src/index.ts';
+import { Arena, ARENAS, cleanArena, HEIGHT, MIDDLE, pickArena, planOf, DROP_GUNS, GUNS, POWERS, POWER_IDS, isPower, Match, NO_INPUT, RULES, SIZE, TICK, safeChoice, titleFor, type Fighter, type GameEvent, type GunId, type Input } from '../src/index.ts';
 
 /** Two people on an empty floor, a and b, looking at each other. */
 function duel(gap = 12) {
@@ -133,4 +133,43 @@ test('five bots play whole matches without breaking anything', () => {
 test('with the same score, fewer falls is better', () => {
   const { m, a, b } = duel(); a.score = b.score = 4; a.falls = 5; b.falls = 2;
   assert.deepEqual(m.standings().map((f) => f.id), ['b', 'a']);
+});
+
+test('there are eight arenas, and no two are alike', () => {
+  assert.equal(ARENAS.length, 8); assert.equal(new Set(ARENAS.map((a) => a.name)).size, 8);
+  assert.equal(new Set(ARENAS.map((a) => new Arena(a.id).blocks.join(''))).size, 8);
+});
+for (const { id } of ARENAS) test(`${id}: fair, with ground under everything, and playable to the end`, () => {
+  const a = new Arena(id); let different = 0;
+  for (let y = 0; y < HEIGHT; y++) for (let z = 0; z < SIZE; z++) for (let x = 0; x < SIZE; x++) if (a.solid(x, y, z) !== a.solid(SIZE - 1 - x, y, SIZE - 1 - z)) different++;
+  assert.equal(different, 0, 'both sides are the same'); assert.ok(a.blocks.every((kind) => kind <= 10));
+  for (const [x, z] of [...planOf(id).hearts, ...planOf(id).barrels]) for (const [X, Z] of [[x, z], [SIZE - x, SIZE - z]]) assert.ok(a.top(X, Z) > 0, `nothing under ${X}, ${Z}`);
+  // the last piece of ground is big enough for a fight and for the winners
+  a.cutEdge(11); let ground = 0; for (let x = 17; x < 39; x++) for (let z = 17; z < 39; z++) if (a.top(x, z) > 0) ground++;
+  assert.ok(ground > 300, `only ${ground} blocks stay`); for (let x = -3; x < 3; x++) for (let z = -3; z < 3; z++) assert.ok(a.top(MIDDLE + x, MIDDLE + z) > 0);
+  let alone = 0, fights = 0;
+  for (const seed of [1, 2]) {
+    const m = new Match({ seed, arena: id, players: ['a', 'b', 'c', 'd', 'e'].map((who) => ({ id: who, name: who, isBot: true })) });
+    while (!m.over) for (const e of m.step()) {
+      if (e.type === 'knockout') { if (e.by) fights++; else alone++; }
+      if (e.type === 'spawned') { const f = m.fighter(e.id)!; assert.ok(!m.arena.touches(f.pos, 0.36, 1.72) && m.arena.top(f.pos.x, f.pos.z) > 0, 'a good place to start'); }
+    }
+  }
+  assert.ok(fights > 25 && alone < fights * 0.45, `${fights} knockouts, ${alone} fell alone`);
+});
+test('people jump higher on the moon, and slide on ice', () => {
+  const at = (arena: 'yard' | 'moon' | 'frost') => { const m = new Match({ seed: 1, arena, players: [{ id: 'a', name: 'A', isBot: false }] }); m.arena.blocks.fill(1, 0, SIZE * SIZE); m.arena.blocks.fill(0, SIZE * SIZE); m.barrels = []; place(m.fighters[0], 28, 40); return { m, a: m.fighters[0] }; };
+  const jump = (arena: 'yard' | 'moon') => { const { m, a } = at(arena); let top = 0; run(m, TICK, { a: { jump: true } }); for (let i = 0; i < 120; i++) { run(m, TICK); top = Math.max(top, a.pos.y - 1); } return top; };
+  assert.ok(jump('moon') > jump('yard') * 1.8);
+  const slide = (arena: 'yard' | 'frost') => { const { m, a } = at(arena); run(m, 1, { a: { forward: 1 } }); const { z } = a.pos; run(m, 1.5); return z - a.pos.z; };
+  assert.ok(slide('frost') > slide('yard') * 2.5 && slide('frost') < 3, `slides ${slide('frost')}`);
+});
+test('a random arena is never the same twice in a row, and wrong names become random', () => {
+  let last = pickArena('random'); for (let i = 0; i < 60; i++) { const next = pickArena('random', last); assert.notEqual(next, last); last = next; }
+  assert.equal(pickArena('moon', 'moon'), 'moon'); assert.equal(cleanArena('city'), 'city'); for (const bad of ['__proto__', 'constructor', 5, null, undefined, ['moon']]) assert.equal(cleanArena(bad), 'random');
+});
+test('somebody who is away is not in the fight', () => {
+  const m = new Match({ seed: 1, players: [{ id: 'a', name: 'A', isBot: false }, { id: 'b', name: 'B', isBot: false, away: true }] }), b = m.fighter('b')!;
+  run(m, 5); assert.ok(b.respawn > 0); assert.deepEqual(m.standings().map((f) => f.id), ['a']);
+  m.comeBack(b); assert.equal(b.respawn, 0); assert.equal(m.standings().length, 2); m.leave(b); m.explode({ ...b.pos }, 3, 500, 'a'); run(m, 3); assert.equal(m.fighter('a')!.score, 0); assert.ok(b.away && b.respawn > 0);
 });

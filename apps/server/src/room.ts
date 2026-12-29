@@ -9,12 +9,16 @@ import {
   packEvent,
   packFighter,
   packRocket,
+  pickArena,
+  RULES,
   SNAPSHOT_EVERY,
   TICK,
+  type ArenaChoice,
   type Controls,
   type FighterId,
   type Input,
   type Join,
+  type RoomBots,
   type ServerMessage,
   type WireEvent,
   type World,
@@ -49,6 +53,7 @@ export const ROOM = {
   /** A bot takes over when a player sends nothing for this long */ botAfter: seconds(8),
   /** Late controls up to this many ticks are used at once */ mostCredit: 15,
   longestQueue: 90,
+  /** Arena of quick matches */ quickArena: 'random' as ArenaChoice,
 };
 const CREDIT = 1.03; // a little more than one each tick, so a queue always gets shorter
 
@@ -65,9 +70,18 @@ export class Room {
   private tick = 0;
   private events: [number, WireEvent][] = [];
   private report: Report | null;
+  /** Who fights in the empty places */ private bots: RoomBots;
+  private arena: ArenaChoice;
 
-  constructor(code: string, open: boolean, report: Report | null = null) {
+  constructor(
+    code: string,
+    open: boolean,
+    report: Report | null = null,
+    wish: Partial<Pick<Join, 'bots' | 'arena'>> = {},
+  ) {
     this.report = report;
+    this.bots = open ? 'normal' : (wish.bots ?? 'normal');
+    this.arena = open ? ROOM.quickArena : (wish.arena ?? 'random');
     this.code = code;
     this.open = open;
     this.newMatch();
@@ -78,6 +92,10 @@ export class Room {
   }
   get full(): boolean {
     return this.places.size === FIGHTERS.length;
+  }
+  /** One person in a room without bots: they can try the arena, but the time stands still */
+  private get waiting(): boolean {
+    return this.bots === 'none' && this.places.size < 2;
   }
   /** Nobody is here, and nobody can come back */
   get empty(): boolean {
@@ -121,10 +139,15 @@ export class Room {
       played: 0,
     };
     this.places.set(id, place);
+    // the friend is here, so the real match begins
+    if (this.bots === 'none' && this.places.size === 2) {
+      this.newMatch();
+      return id;
+    }
     // the bot leaves, and the new player starts fresh
     const fighter = this.match.fighter(id)!;
     Object.assign(fighter, { name, isBot: false, score: 0, falls: 0 });
-    if (!this.match.over) this.match.comeBack(fighter);
+    if (!this.match.over || fighter.away) this.match.comeBack(fighter);
     this.tellRoster();
     this.welcome(place);
     return id;
@@ -182,6 +205,7 @@ export class Room {
       }
       this.events.push([this.tick, packEvent(event)]);
     }
+    if (this.waiting && !this.match.over) this.match.timeLeft = RULES.matchTime;
     if (this.tick % SNAPSHOT_EVERY === 0) this.sendSnapshot();
   }
 
@@ -189,12 +213,20 @@ export class Room {
     return token ? [...this.places.values()].find((p) => p.token === token) : undefined;
   }
 
+  private get skill() {
+    return this.bots === 'none' ? 'normal' : this.bots;
+  }
+
   private newMatch(): void {
     this.match = new Match({
       seed: randomInt(2 ** 32),
+      arena: pickArena(this.arena, this.match?.arena.id),
       players: FIGHTERS.map(({ id, name }) => {
         const place = this.places.get(id);
-        return place ? { id, name: place.name, isBot: false } : { id, name, isBot: true, skill: 'normal' };
+        if (place) return { id, name: place.name, isBot: false, skill: this.skill };
+        return this.bots === 'none'
+          ? { id, name, isBot: false, away: true }
+          : { id, name, isBot: true, skill: this.bots };
       }),
     });
     for (const { id, skins } of FIGHTERS) this.botSkins.set(id, randomInt(skins.length));
@@ -236,7 +268,11 @@ export class Room {
       if (place.client || ++place.gone < ROOM.keepPlace) continue;
       this.places.delete(place.id);
       const { name } = FIGHTERS.find((f) => f.id === place.id)!;
-      Object.assign(this.match.fighter(place.id)!, { name, isBot: true });
+      const fighter = this.match.fighter(place.id)!;
+      Object.assign(fighter, { name, isBot: this.bots !== 'none' });
+      if (this.bots === 'none') this.match.leave(fighter);
+      // the last person goes back to waiting for a friend
+      if (this.waiting && !this.empty && !this.match.over) this.newMatch();
       this.tellRoster();
     }
   }
@@ -246,8 +282,15 @@ export class Room {
     const fighter = this.match.fighter(place.id)!;
     if (place.queue.length > 0) place.silent = 0;
     else place.silent++;
-    fighter.isBot = place.silent >= ROOM.botAfter;
-    if (fighter.isBot) return undefined;
+    const idle = place.silent >= ROOM.botAfter;
+    if (this.bots !== 'none') fighter.isBot = idle;
+    else if (idle !== fighter.away) {
+      // without bots, somebody who is not here must not be an easy target
+      if (idle) this.match.leave(fighter);
+      else this.match.comeBack(fighter);
+      this.tellRoster();
+    }
+    if (idle) return undefined;
     place.played++;
 
     place.credit = Math.min(ROOM.mostCredit, place.credit + CREDIT);
@@ -297,8 +340,9 @@ export class Room {
   private roster() {
     return FIGHTERS.map(({ id, name }) => {
       const place = this.places.get(id);
-      if (place) return { id, name: place.name, skin: place.skin, bot: false };
-      return { id, name, skin: this.botSkins.get(id) ?? 0, bot: true };
+      const away = this.match.fighter(id)!.away;
+      if (place) return { id, name: place.name, skin: place.skin, bot: false, away };
+      return { id, name, skin: this.botSkins.get(id) ?? 0, bot: !away, away };
     });
   }
 
@@ -318,6 +362,8 @@ export class Room {
       token: place.token,
       code: this.code,
       open: this.open,
+      arena: this.match.arena.id,
+      bots: this.bots !== 'none',
       wait: this.wait,
       over: this.match.over,
       blocks: packBlocks(this.match.arena.blocks),

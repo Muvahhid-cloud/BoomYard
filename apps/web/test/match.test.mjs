@@ -13,7 +13,7 @@ after(async () => {
   await close?.();
 });
 
-const LINK = '/match?fighter=tank&skin=1&bots=easy';
+const LINK = '/match?fighter=tank&skin=1&bots=easy&arena=yard';
 const begun = (page) => page.waitForFunction(() => window.boomyard?.match.timeLeft < 179.8, { timeout: 15000 });
 const state = (page) => page.evaluate(() => boomyard.state);
 const place = (page) => page.evaluate(() => ({ ...boomyard.me.pos }));
@@ -159,7 +159,7 @@ test('walk, turn and shoot with thumbs on a phone', async () => {
 });
 
 test('a knockout message plays its scene and then leaves', async () => {
-  const { page, errors, close } = await visit('/match?fighter=moss');
+  const { page, errors, close } = await visit('/match?fighter=moss&arena=yard');
   await page.waitForFunction(() => window.boomyard?.match.timeLeft < 179.8);
   const scenes = await page.evaluate(() => {
     const { hud } = window.boomyard;
@@ -196,7 +196,7 @@ test('a knockout message plays its scene and then leaves', async () => {
 });
 
 test('power-ups show a bar while they last, and nothing after that', async () => {
-  const { page, errors, close } = await visit('/match?fighter=moss');
+  const { page, errors, close } = await visit('/match?fighter=moss&arena=yard');
   await page.waitForFunction(() => window.boomyard?.match.timeLeft < 179.8);
   await page.evaluate(() => {
     const { match, me } = window.boomyard;
@@ -220,6 +220,41 @@ test('power-ups show a bar while they last, and nothing after that', async () =>
   await page.keyboard.down('Space');
   await page.waitForFunction(() => document.querySelectorAll('.powers .plate').length === 0);
   assert.equal(await page.evaluate(() => window.boomyard.me.hp), 90);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('every arena opens without errors, and a random one changes with every match', async () => {
+  const { page, errors, close } = await visit('/match?fighter=moss');
+  await page.waitForFunction(() => window.boomyard && !document.querySelector('.cover'));
+  const first = await page.evaluate(() => boomyard.match.arena.id);
+  const ids = ['yard', 'frost', 'volcano', 'islands', 'moon', 'jungle', 'city', 'pirates'];
+  for (const id of ids) {
+    await page.evaluate((arena) => {
+      boomyard.options.arena = arena;
+      boomyard.restart();
+    }, id);
+    await page.waitForFunction(() => boomyard.match.timeLeft < 179, { timeout: 15000 });
+    assert.equal(await page.evaluate(() => boomyard.match.arena.id), id);
+    await shot(page, `arena-${id}`);
+  }
+  await page.evaluate(() => {
+    boomyard.options.arena = 'random';
+    boomyard.restart();
+  });
+  assert.notEqual(await page.evaluate(() => boomyard.match.arena.id), 'pirates');
+  assert.ok(ids.includes(first));
+  // the edge also falls where the ground has holes
+  await page.evaluate(() => {
+    boomyard.options.arena = 'islands';
+    boomyard.restart();
+    boomyard.match.timeLeft = 45.2;
+  });
+  await page.waitForFunction(() => boomyard.match.timeLeft < 40, { timeout: 20000 });
+  await page.evaluate(() => (boomyard.match.timeLeft = 0.05));
+  await page.waitForSelector('.over', { timeout: 8000 });
+  await wait(500);
+  await shot(page, 'arena-over');
   assert.deepEqual(errors, []);
   await close();
 });

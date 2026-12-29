@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { PROTOCOL, RULES, SIZE, type Fighter, type GameEvent } from '@boomyard/core';
+import { Arena, PROTOCOL, RULES, SIZE, type Fighter, type GameEvent } from '@boomyard/core';
 import { ROOM, type Room } from '../src/room.ts';
 import { startServer, type GameServer } from '../src/server.ts';
 import { FakePlayer, until, wait } from './fake-player.ts';
@@ -404,4 +404,88 @@ test('an empty room closes', async () => {
   a.leave();
   await until('the room to close', () => !server.rooms.has(code));
   ROOM.keepPlace = keep;
+});
+
+test('a private room without bots waits for a friend, and then a new match starts', async () => {
+  const a = (await FakePlayer.play(server.port, { mode: 'create', bots: 'none', arena: 'moon' })).start();
+  const room = roomOf(a);
+  assert.equal(a.welcome!.bots, false);
+  assert.equal(a.welcome!.arena, 'moon');
+  assert.equal(a.match!.arena.id, 'moon');
+  assert.deepEqual(
+    room.match.fighters.map((f) => f.isBot),
+    Array(5).fill(false),
+  );
+  assert.equal(a.match!.standings().length, 1, 'nobody else is there');
+  await wait(600);
+  assert.equal(room.match.timeLeft, RULES.matchTime, 'the time stands still');
+  a.hold = { forward: 1 };
+  const b = (await FakePlayer.play(server.port, { mode: 'join', code: a.welcome!.code })).start();
+  await until('the real match', () => a.welcomes === 2);
+  await until('two in the list', () => a.match!.standings().length === 2 && b.match!.standings().length === 2);
+  await until('the clock', () => room.match.timeLeft < RULES.matchTime - 0.3);
+  assert.equal(b.match!.arena.id, 'moon', 'the maker of the room chose the arena');
+
+  // a friend who leaves is not replaced by a bot
+  b.socket.close(4001);
+  await until('waiting again', () => a.welcomes === 3 && a.match!.standings().length === 1);
+  await wait(300);
+  assert.equal(room.match.timeLeft, RULES.matchTime);
+  assert.ok(room.match.fighters.every((f) => !f.isBot));
+  a.leave();
+});
+
+test('without bots, a lost player disappears and comes back with the same score', async () => {
+  const a = (await FakePlayer.play(server.port, { mode: 'create', bots: 'none' })).start();
+  const { code } = a.welcome!;
+  const b = (await FakePlayer.play(server.port, { mode: 'join', code })).start();
+  const room = roomOf(a);
+  await until('the match', () => a.welcomes === 2);
+  onServer(b).score = 4;
+  const { you, token } = b.welcome!;
+  b.leave();
+  await until('gone', () => room.match.fighter(you)!.away && a.match!.standings().length === 1);
+  const again = (await FakePlayer.play(server.port, { mode: 'join', code, token })).start();
+  await until('back', () => !room.match.fighter(you)!.away && again.match!.me.respawn === 0);
+  assert.ok(again.match!.me.score >= 3);
+  await until('seen by A', () => a.match!.standings().length === 2);
+  [a, again].forEach((p) => p.leave());
+});
+
+test('the room uses the bots that its maker asked for, and strange wishes are cleaned', async () => {
+  const p = await FakePlayer.play(server.port, { mode: 'create', bots: 'hard', arena: 'city' });
+  assert.ok(
+    roomOf(p)
+      .match.fighters.filter((f) => f.isBot)
+      .every((f) => f.skill === 'hard'),
+  );
+  p.leave();
+  const odd = await FakePlayer.play(server.port, {
+    mode: 'create',
+    bots: 'constructor' as 'easy',
+    arena: '__proto__' as 'city',
+  });
+  assert.ok(
+    roomOf(odd)
+      .match.fighters.filter((f) => f.isBot)
+      .every((f) => f.skill === 'normal'),
+  );
+  assert.equal(new Arena(odd.welcome!.arena).id, odd.welcome!.arena);
+  odd.leave();
+});
+
+test('a random room changes its arena after every match', async () => {
+  const p = (await FakePlayer.play(server.port, { mode: 'create', arena: 'random' })).start();
+  const results = ROOM.results;
+  ROOM.results = 0.1;
+  const first = p.welcome!.arena;
+  await wait(200);
+  roomOf(p).match.timeLeft = 0.05;
+  await until('the next match', () => p.welcomes === 2);
+  ROOM.results = results;
+  assert.notEqual(p.welcome!.arena, first);
+  await wait(300);
+  const solid = (blocks: Uint8Array) => blocks.reduce((sum, kind) => sum + (kind ? 1 : 0), 0);
+  assert.ok(solid(p.match!.arena.blocks) > 1500);
+  p.leave();
 });
